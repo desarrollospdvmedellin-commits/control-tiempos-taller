@@ -85,6 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
+const VERSION = '2026-12-14 c';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -392,7 +393,7 @@ function renderLogin(){
     <button class="mt" id="lBtn" style="width:100%" onclick="doLogin()">${loginTab==='login'?'Ingresar':'Continuar a marcar'}</button>
     <div id="kioscoPanel"></div>
     <div class="muted mt" style="font-size:12px;text-align:center">
-      <a href="#" onclick="toggleTheme();return false" style="color:var(--muted)">Tema claro/oscuro</a></div>
+      <a href="#" onclick="toggleTheme();return false" style="color:var(--muted)">Tema claro/oscuro</a> · v${VERSION}</div>
   </div></div>`;
 }
 // Verifica documento y contraseña (en la hoja si está conectada; si no, en local)
@@ -415,6 +416,23 @@ async function inicializarHoja(){
   if(r.ok) await post({action:'upsert',tabla:'Auditoria',registros:[{id:uid(),ts:new Date().toISOString(),usuario:'Sistema',accion:'Inicialización',detalle:`Administrador creado${basura.length?`; ${basura.length} filas sin formato eliminadas`:''}`}]});
   return r.ok;
 }
+// Muestra qué encuentra la app en la hoja cuando el admin no puede entrar (sin mostrar contraseñas)
+async function diagnostico(r){
+  let html=`<h3>Diagnóstico de conexión</h3><p>Respuesta de la hoja al ingresar: <b>${esc(r.error||'sin detalle')}</b></p>`;
+  let g=null;
+  try{ g=await fetch(API_URL+'?action=getAll&desde='+hoy()).then(x=>x.json()); }catch(e){ html+=`<p class="badge b-bad">No se pudo leer la hoja: ${esc(e.message)}</p>`; }
+  if(g&&!g.ok) html+=`<p><span class="badge b-bad">La hoja respondió con error</span> ${esc(g.error)}</p>`;
+  if(g&&g.ok){
+    const E=g.data.empleados, adm=E.filter(e=>String(e.documento).trim().toLowerCase()==='admin');
+    html+=`<p>Filas en la pestaña <b>Empleados</b>: <b>${E.length}</b></p>`;
+    html+= adm.length ? `<p>Filas con documento "admin": ${adm.map(e=>`rol=<b>${esc(e.rol)||'(vacío)'}</b>, activo=<b>${esc(e.activo)||'(vacío)'}</b>`).join(' · ')}</p>
+      <p class="muted">Existe el admin pero la contraseña de la columna G no es admin123. Escríbela de nuevo en la hoja (sin espacios).</p>`
+      : `<p>No hay ninguna fila con documento "admin".</p>`;
+    html+=`<p class="muted">Primeras filas (columnas id / documento / rol):</p><table>${E.slice(0,5).map(e=>`<tr><td>${esc(e.id)}</td><td>${esc(String(e.documento).slice(0,6))}…</td><td>${esc(e.rol)||'—'}</td></tr>`).join('')}</table>`;
+  }
+  html+=`<p class="muted mt">Versión de la app: ${VERSION}. Toma un pantallazo de esta ventana y envíalo.</p><button class="mt" onclick="closeModal()">Cerrar</button>`;
+  openModal(html);
+}
 async function doLogin(){
   const d=document.getElementById('lDoc').value.trim(), p=document.getElementById('lPass').value;
   const btn=document.getElementById('lBtn'); btn.disabled=true; btn.textContent='Verificando…';
@@ -422,6 +440,7 @@ async function doLogin(){
   if(!r.ok && d==='admin' && p==='admin123'){
     btn.textContent='Preparando la hoja…';
     try{ if(await inicializarHoja()) r=await verificar(d,p); }catch(e){ console.error(e); }
+    if(!r.ok){ btn.disabled=false; btn.textContent='Ingresar'; return diagnostico(r); }
   }
   if(r.ok) await cargar();
   btn.disabled=false; btn.textContent=loginTab==='login'?'Ingresar':'Continuar a marcar';
