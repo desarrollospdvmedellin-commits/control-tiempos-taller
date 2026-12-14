@@ -85,7 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
-const VERSION = '2026-12-14 c';
+const VERSION = '2026-12-14 d';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -449,7 +449,7 @@ async function doLogin(){
   if(!e){ e={...r.empleado, activo:r.empleado.activo!=='false'&&r.empleado.activo!==false}; db.empleados.push(e); }
   if(loginTab==='kiosco'){ renderKiosco(e); return; }
   user=e; sessionStorage.setItem('ct_user',e.id); audit('Inicio de sesión',e.nombre);
-  view = e.rol==='empleado'?'marcar':'dashboard'; renderApp();
+  view = e.rol==='admin'?'dashboard':'marcar'; renderApp();
 }
 function renderKiosco(emp){
   const acc=accionesPermitidas(emp);
@@ -470,10 +470,12 @@ async function kioscoMarcar(id,t){
    ===================================================================== */
 function menu(){
   const r=user.rol;
-  const all=[['dashboard','📊 Dashboard',['admin','supervisor']],['marcar','⏱ Marcar',['admin','supervisor','empleado']],
-    ['misregistros','🗓 Mis registros',['admin','supervisor','empleado']],['empleados','👥 Empleados',['admin']],
-    ['marcaciones','📋 Marcaciones',['admin','supervisor']],['extras','⏳ Horas extra',['admin','supervisor','empleado']],
-    ['reportes','📑 Reportes',['admin','supervisor']],['auditoria','🛡 Auditoría',['admin']],['config','⚙ Configuración',['admin']]];
+  // Técnicos (y cualquier perfil que no sea administrador): solo Marcar y Mis registros.
+  // El resto de módulos es exclusivo del perfil Administrador.
+  const T=['admin','supervisor','empleado'], A=['admin'];
+  const all=[['dashboard','📊 Dashboard',A],['marcar','⏱ Marcar',T],['misregistros','🗓 Mis registros',T],
+    ['empleados','👥 Empleados',A],['marcaciones','📋 Marcaciones',A],['extras','⏳ Horas extra',A],
+    ['reportes','📑 Reportes',A],['auditoria','🛡 Auditoría',A],['config','⚙ Configuración',A]];
   return all.filter(x=>x[2].includes(r));
 }
 function renderApp(){
@@ -904,7 +906,7 @@ setInterval(async()=>{
   const sid=sessionStorage.getItem('ct_user');
   if(API_URL){ document.getElementById('app').innerHTML='<div id="login"><div class="card" style="text-align:center">Cargando datos de la hoja…</div></div>';
     const ok=await cargar(); if(!ok) toast('No se pudo conectar con la hoja: se muestran los últimos datos guardados en este equipo'); flush(); }
-  if(sid&&empById(sid)){ user=empById(sid); view=user.rol==='empleado'?'marcar':'dashboard'; renderApp(); } else renderLogin();
+  if(sid&&empById(sid)){ user=empById(sid); view=user.rol==='admin'?'dashboard':'marcar'; renderApp(); } else renderLogin();
 })();
 </script>
 </body>
