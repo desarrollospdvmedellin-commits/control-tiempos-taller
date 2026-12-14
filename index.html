@@ -92,6 +92,8 @@ const TIPOS = {
   entrada:'Ingreso', inicio_almuerzo:'Salida a almuerzo', fin_almuerzo:'Regreso de almuerzo',
   inicio_descanso:'Inicio descanso', fin_descanso:'Fin descanso', salida:'Salida'
 };
+// Contraseña inicial: últimos 4 dígitos de la cédula
+const passInicial = doc => { const d=String(doc||'').replace(/\D/g,''); return d.length>=4 ? d.slice(-4) : (d||String(doc||'')); };
 const ROLES = {admin:'Administrador', supervisor:'Supervisor/Jefe', empleado:'Empleado/Técnico'};
 
 /* ---------- Utilidades ---------- */
@@ -502,7 +504,7 @@ function vEmpleados(){
   <td>${e.activo!==false?'<span class="badge b-ok">Activo</span>':'<span class="badge b-mut">Inactivo</span>'}</td>
   <td class="right"><button class="sm sec" onclick="formEmp('${e.id}')">Editar</button> <button class="sm bad" onclick="borrarEmp('${e.id}')">Eliminar</button></td></tr>`).join('')}
   </table></div>
-  <p class="muted">Importar Excel: columnas <b>Documento, Nombre, Cargo, Turno</b> (y opcional Rol). La contraseña inicial de cada empleado es su documento.</p>`;
+  <p class="muted">Importar Excel: columnas <b>Documento, Nombre, Cargo, Turno</b> (y opcional Rol). La contraseña inicial de cada empleado son los <b>últimos 4 dígitos de su cédula</b>.</p>`;
 }
 function formEmp(id){
   const e=id?empById(id):{documento:'',nombre:'',cargo:'Técnico',turno:'A',rol:'empleado',password:'',activo:true};
@@ -512,7 +514,7 @@ function formEmp(id){
   <div class="row"><div><label>Cargo</label><select id="fCar">${cargos.map(c=>`<option ${c===e.cargo?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
   <div><label>Turno</label><select id="fTur">${Object.entries(cfg().turnos).map(([k,t])=>`<option value="${k}" ${k===e.turno?'selected':''}>${t.nombre} (${t.ini}–${t.fin})</option>`).join('')}</select></div></div>
   <div class="row"><div><label>Rol</label><select id="fRol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${k===e.rol?'selected':''}>${v}</option>`).join('')}</select></div>
-  <div><label>Contraseña ${id?'(vacío = no cambiar)':'(vacío = documento)'}</label><input id="fPas" type="password"></div>
+  <div><label>Contraseña ${id?'(vacío = no cambiar)':'(vacío = últimos 4 dígitos de la cédula)'}</label><input id="fPas" type="password"></div>
   <div><label>Estado</label><select id="fAct"><option value="1" ${e.activo!==false?'selected':''}>Activo</option><option value="0" ${e.activo===false?'selected':''}>Inactivo</option></select></div></div>
   <div class="row mt"><button class="sec" onclick="closeModal()">Cancelar</button><button onclick="guardarEmp('${id||''}')">Guardar</button></div>`);
 }
@@ -524,8 +526,8 @@ function guardarEmp(id){
   const p=document.getElementById('fPas').value;
   if(id){ const e=empById(id); Object.assign(e,d); if(p&&!API_URL) e.password=p;
     put('empleados',{id,...d,...(p?{password:p}:{})}); audit('Edición de empleado',d.nombre); if(user.id===id) Object.assign(user,e); }
-  else{ const nid=uid(); db.empleados.push({id:nid,...d,...(API_URL?{}:{password:p||d.documento})});
-    put('empleados',{id:nid,...d,password:p||d.documento}); audit('Creación de empleado',d.nombre); }
+  else{ const nid=uid(); db.empleados.push({id:nid,...d,...(API_URL?{}:{password:p||passInicial(d.documento)})});
+    put('empleados',{id:nid,...d,password:p||passInicial(d.documento)}); audit('Creación de empleado',d.nombre); }
   closeModal(); vEmpleados(); toast('Empleado guardado');
 }
 function borrarEmp(id){
@@ -547,7 +549,7 @@ function importarExcel(file){
       const d={documento:doc,nombre:nom.toUpperCase(),cargo:pick(o,/cargo/i),turno:tur};
       const ex=doc&&db.empleados.find(e=>e.documento===doc);
       if(ex){ Object.keys(d).forEach(k=>{ if(d[k]) ex[k]=d[k]; }); cambios.push({id:ex.id,...Object.fromEntries(Object.entries(d).filter(([k,v])=>v))}); act++; }
-      else{ const n={id:uid(),...d,rol,activo:true}; db.empleados.push(API_URL?n:{...n,password:doc||uid()}); cambios.push({...n,password:doc||uid()}); nuevos++; }
+      else{ const n={id:uid(),...d,rol,activo:true}; db.empleados.push(API_URL?n:{...n,password:passInicial(doc)||uid()}); cambios.push({...n,password:passInicial(doc)||uid()}); nuevos++; }
     });
     for(let i=0;i<cambios.length;i+=100) put('empleados',cambios.slice(i,i+100));
     audit('Importación Excel',`${nuevos} nuevos, ${act} actualizados`); vEmpleados();
