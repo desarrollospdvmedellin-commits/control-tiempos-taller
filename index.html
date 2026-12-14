@@ -124,7 +124,7 @@ function defaultDB(){
       turnos:{A:{nombre:'Turno A',ini:'07:00',fin:'14:45'}, B:{nombre:'Turno B',ini:'10:15',fin:'18:00'}, C:{nombre:'Turno C',ini:'08:15',fin:'16:00'}},
       sabado:{ini:'07:30',fin:'14:00'},
       almuerzoMin:45, descansoMin:10, descansoSabMin:30,
-      toleranciaMin:5, minExtra:15,
+      toleranciaMin:5, minExtra:15, anticipadaExtra:false,
       nocheIni:'19:00', nocheFin:'06:00',
       recargos:{extraDiurna:25, extraNocturna:75, nocturno:35, dominical:90},
       festivos:[], cargos:CARGOS_BASE.slice(), geo:false
@@ -244,24 +244,35 @@ function computeDay(emp, f){
   const alm=pares('inicio_almuerzo','fin_almuerzo'), des=pares('inicio_descanso','fin_descanso');
   const sched=getSched(emp,f);
   const worked = entrada&&salida ? Math.max(0,toMin(salida)-toMin(entrada)-alm.t) : null;
-  const retraso = sched&&entrada ? Math.max(0,toMin(entrada)-toMin(sched.ini)) : 0;
+  // Ingreso vs. turno: negativo = llegó antes, positivo = llegó después
+  const difIngreso = sched&&entrada ? toMin(entrada)-toMin(sched.ini) : null;
+  const retraso = Math.max(0, difIngreso||0);
+  const anticipado = Math.max(0, -(difIngreso||0));
   const esRetraso = retraso>cfg().toleranciaMin;
+  // Salida vs. turno: negativo = salió antes, positivo = salió después
+  const difSalida = sched&&salida ? toMin(salida)-toMin(sched.fin) : null;
+  const salidaAnticipada = Math.max(0, -(difSalida||0));
   let extraD=0, extraN=0, dominical=0;
   if(worked!=null){
     if(!sched || esDominical(f)) dominical=worked;
     else{
+      // Tiempo después del fin del turno
       const ini=Math.max(toMin(sched.fin),toMin(entrada)), fin=toMin(salida);
       for(let m=ini;m<fin;m++) isNight(m)?extraN++:extraD++;
+      // Tiempo antes del inicio del turno (solo si está activado en Configuración)
+      if(cfg().anticipadaExtra && anticipado>0)
+        for(let m=toMin(entrada);m<Math.min(toMin(sched.ini),fin);m++) isNight(m)?extraN++:extraD++;
       if(extraD+extraN<cfg().minExtra){ extraD=0; extraN=0; }
     }
   }
   const alertas=[];
   if(esRetraso) alertas.push('Retraso '+retraso+' min');
+  if(salidaAnticipada>cfg().toleranciaMin) alertas.push('Salió '+salidaAnticipada+' min antes');
   if(sched&&sched.alm>0&&alm.t>sched.alm) alertas.push('Almuerzo +'+(alm.t-sched.alm)+' min');
   if(sched&&des.t>sched.desc) alertas.push('Descanso +'+(des.t-sched.desc)+' min');
   if(entrada&&!salida&&f<hoy()) alertas.push('Sin salida');
   if(!entrada&&sched&&f<hoy()) alertas.push('Ausente');
-  return {ms,entrada,salida,alm:alm.t,des:des.t,sched,worked,retraso,esRetraso,extraD,extraN,dominical,alertas,ultimo:ms.length?ms[ms.length-1].tipo:null};
+  return {ms,entrada,salida,alm:alm.t,des:des.t,sched,worked,difIngreso,anticipado,difSalida,salidaAnticipada,retraso,esRetraso,extraD,extraN,dominical,alertas,ultimo:ms.length?ms[ms.length-1].tipo:null};
 }
 // Estado actual (hoy)
 function estadoActual(emp){
@@ -282,6 +293,27 @@ function accionesPermitidas(emp){
   if(u==='salida') return [];
   const a=[]; if(!ms.some(x=>x.tipo==='inicio_almuerzo')) a.push('inicio_almuerzo');
   a.push('inicio_descanso','salida'); return a;
+}
+// Etiqueta del ingreso comparado con la hora del turno
+function badgeIngreso(c){
+  if(c.difIngreso==null) return '—';
+  const d=c.difIngreso;
+  if(d<0) return `<span class="badge b-ok">${-d} min antes</span>`;
+  if(d>cfg().toleranciaMin) return `<span class="badge b-bad">${d} min tarde</span>`;
+  return `<span class="badge b-mut">A tiempo${d>0?' (+'+d+')':''}</span>`;
+}
+function badgeSalida(c){
+  if(c.difSalida==null) return '—';
+  const d=c.difSalida;
+  if(d<0) return `<span class="badge ${-d>cfg().toleranciaMin?'b-bad':'b-mut'}">${-d} min antes</span>`;
+  if(d>0) return `<span class="badge b-info">${d} min después</span>`;
+  return '<span class="badge b-mut">A tiempo</span>';
+}
+// Botones de marcación: siempre visibles; los que no aplican en ese momento quedan desactivados
+const ICONOS={entrada:'🟢',inicio_almuerzo:'🍽',fin_almuerzo:'↩',inicio_descanso:'☕',fin_descanso:'↩',salida:'🔴'};
+function botonesMarcacion(emp, fn){
+  const acc=accionesPermitidas(emp);
+  return Object.keys(TIPOS).map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" ${acc.includes(t)?'':'disabled style="opacity:.35;cursor:not-allowed"'} onclick="${fn}('${t}')">${ICONOS[t]} ${TIPOS[t]}</button>`).join('');
 }
 function badgeEstado(e){
   const m={'Presente':'b-ok','Almuerzo':'b-warn','Descanso':'b-info','Horas extra':'b-bad','Salió':'b-mut','Ausente':'b-mut'};
@@ -362,7 +394,7 @@ function renderKiosco(emp){
     <div class="mt card" style="text-align:center">
       <div style="font-weight:700">${esc(emp.nombre)}</div>
       <div class="muted">${esc(emp.cargo)} · Estado: ${badgeEstado(estadoActual(emp))}</div>
-      <div class="marcbtns">${acc.length?acc.map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" onclick="kioscoMarcar('${emp.id}','${t}')">${TIPOS[t]}</button>`).join(''):'<div class="muted">Jornada cerrada por hoy.</div>'}</div>
+      <div class="marcbtns">${botonesMarcacion(emp,"kioscoMarcar.bind(null,'"+emp.id+"')")}</div>${acc.length?'':'<div class="muted mt">Jornada cerrada por hoy.</div>'}
     </div>`;
 }
 async function kioscoMarcar(id,t){
@@ -422,7 +454,8 @@ function vDashboard(){
   const act=db.empleados.filter(e=>e.activo!==false&&e.rol!=='admin'||e.activo!==false&&marcasDe(e.id,hoy()).length);
   const cnt={'Presente':0,'Ausente':0,'Almuerzo':0,'Descanso':0,'Horas extra':0,'Salió':0};
   let retr=0, trab=0;
-  act.forEach(e=>{ cnt[estadoActual(e)]++; const c=computeDay(e,hoy()); if(c.esRetraso) retr++;
+  let antes=0;
+  act.forEach(e=>{ cnt[estadoActual(e)]++; const c=computeDay(e,hoy()); if(c.esRetraso) retr++; if(c.anticipado>0) antes++;
     if(c.entrada){ const fin=c.salida?toMin(c.salida):toMin(hhmm(new Date())); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
   const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada').length;
   const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
@@ -430,7 +463,7 @@ function vDashboard(){
   <div class="grid">
     ${k(cnt['Presente'],'Presentes','var(--ok)')}${k(cnt['Ausente'],'Ausentes / sin marcar')}
     ${k(cnt['Almuerzo'],'En almuerzo','var(--warn)')}${k(cnt['Descanso'],'En descanso','var(--info)')}
-    ${k(cnt['Horas extra'],'En horas extra','var(--bad)')}${k(retr,'Retrasos hoy','var(--bad)')}
+    ${k(cnt['Horas extra'],'En horas extra','var(--bad)')}${k(retr,'Llegadas tarde hoy','var(--bad)')}${k(antes,'Llegadas antes del turno','var(--ok)')}
     ${k(fmtH(trab),'Horas trabajadas hoy')}${k(pend,'Extras por aprobar','var(--warn)')}
   </div>
   <div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
@@ -439,8 +472,8 @@ function vDashboard(){
     <div class="card"><h3>Retrasos · últimos 7 días</h3><canvas id="ch3" height="220"></canvas></div>
   </div>
   <div class="card mt"><h3>Personal en este momento</h3><div class="tablewrap"><table>
-    <tr><th>Empleado</th><th>Cargo</th><th>Turno</th><th>Estado</th><th>Ingreso</th><th>Alertas</th></tr>
-    ${act.map(e=>{const c=computeDay(e,hoy());return `<tr><td>${esc(e.nombre)}</td><td>${esc(e.cargo)}</td><td>${esc(e.turno)}</td><td>${badgeEstado(estadoActual(e))}</td><td>${c.entrada||'—'}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`}).join('')}
+    <tr><th>Empleado</th><th>Cargo</th><th>Turno</th><th>Estado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Alertas</th></tr>
+    ${act.map(e=>{const c=computeDay(e,hoy());return `<tr><td>${esc(e.nombre)}</td><td>${esc(e.cargo)}</td><td>${esc(e.turno)}</td><td>${badgeEstado(estadoActual(e))}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`}).join('')}
   </table></div></div>`;
   if(typeof Chart==='undefined') return;
   const dias=[...Array(7)].map((_,i)=>addDays(hoy(),i-6));
@@ -462,7 +495,7 @@ function vMarcar(){
     <div class="clock" id="clk">${hhmm(new Date())}</div>
     <div style="text-align:center" class="muted">${DIAS[dow(hoy())]} ${hoy()} · ${s?`${s.label}: ${s.ini} – ${s.fin}`:'Sin horario programado (dominical/festivo)'}</div>
     <div style="text-align:center" class="mt">Estado: ${badgeEstado(estadoActual(emp))}</div>
-    <div class="marcbtns">${acc.length?acc.map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" onclick="marcarYo('${t}')">${TIPOS[t]}</button>`).join(''):'<div class="muted" style="text-align:center">Jornada cerrada por hoy.</div>'}</div>
+    <div class="marcbtns">${botonesMarcacion(emp,'marcarYo')}</div>${acc.length?'':'<div class="muted mt" style="text-align:center">Jornada cerrada por hoy.</div>'}
   </div>
   <div class="card mt" style="max-width:620px"><h3>Marcaciones de hoy</h3>
     ${c.ms.length?`<table>${c.ms.map(m=>`<tr><td>${TIPOS[m.tipo]}</td><td class="right">${m.hora}</td></tr>`).join('')}</table>`:'<div class="muted">Aún no hay marcaciones.</div>'}
@@ -479,8 +512,8 @@ function vMisRegistros(){
   const filas=rango(desde,hasta).reverse().map(f=>({f,c:computeDay(emp,f)})).filter(x=>x.c.ms.length||x.c.sched);
   C().innerHTML=`<h2>Mis registros</h2>
   <div class="row card"><div><label>Desde</label><input type="date" id="mrD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="mrH" value="${hasta}"></div><div style="flex:0"><button onclick="vMisRegistros()">Filtrar</button></div></div>
-  <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Programado</th><th>Ingreso</th><th>Salida</th><th>Almuerzo</th><th>Descanso</th><th>Trabajadas</th><th>Extra</th><th>Alertas</th></tr>
-  ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${c.salida||'—'}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
+  <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Programado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Salida</th><th>Salida vs turno</th><th>Almuerzo</th><th>Descanso</th><th>Trabajadas</th><th>Extra</th><th>Alertas</th></tr>
+  ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
   </table></div>`;
 }
 function rango(d,h){ const out=[]; let f=d; let n=0; while(f<=h&&n<400){ out.push(f); f=addDays(f,1); n++; } return out; }
@@ -564,10 +597,10 @@ function vMarcaciones(){
   const lista=db.empleados.filter(e=>e.activo!==false).map(e=>({e,c:computeDay(e,f)})).filter(x=>x.c.ms.length||x.c.sched&&x.e.rol!=='admin');
   C().innerHTML=`<h2>Marcaciones</h2>
   <div class="row card"><div style="max-width:220px"><label>Fecha</label><input type="date" id="mF" value="${f}" onchange="vMarcaciones()"></div><div class="muted">${DIAS[dow(f)]}${esDominical(f)?' · Dominical/festivo':''}</div></div>
-  <div class="tablewrap mt"><table><tr><th>Empleado</th><th>Programado</th><th>Ingreso</th><th>Almuerzo</th><th>Descanso</th><th>Salida</th><th>Trabajadas</th><th>Retraso</th><th>Extra D/N/Dom</th><th>Alertas</th><th></th></tr>
-  ${lista.map(({e,c})=>`<tr><td>${esc(e.nombre)}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${c.salida||'—'}</td><td>${fmtH(c.worked)}</td>
-  <td>${c.esRetraso?`<span class="badge b-bad">${c.retraso} min</span>`:'—'}</td><td>${fmtH(c.extraD)} / ${fmtH(c.extraN)} / ${fmtH(c.dominical)}</td>
-  <td>${c.alertas.filter(a=>!a.startsWith('Retraso')).map(a=>`<span class="badge b-warn">${a}</span>`).join(' ')}</td>
+  <div class="tablewrap mt"><table><tr><th>Empleado</th><th>Programado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Almuerzo</th><th>Descanso</th><th>Salida</th><th>Salida vs turno</th><th>Trabajadas</th><th>Extra D/N/Dom</th><th>Alertas</th><th></th></tr>
+  ${lista.map(({e,c})=>`<tr><td>${esc(e.nombre)}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.worked)}</td>
+  <td>${fmtH(c.extraD)} / ${fmtH(c.extraN)} / ${fmtH(c.dominical)}</td>
+  <td>${c.alertas.filter(a=>!a.startsWith('Retraso')&&!a.startsWith('Salió')).map(a=>`<span class="badge b-warn">${a}</span>`).join(' ')}</td>
   <td><button class="sm sec" onclick="editarDia('${e.id}','${f}')">Editar</button></td></tr>`).join('')}
   </table></div>`;
 }
@@ -649,19 +682,19 @@ function construirReporte(desde,hasta,empSel){
   const emps=db.empleados.filter(e=>(empSel?e.id===empSel:e.activo!==false&&e.rol!=='admin'||marcasDe(e.id,hoy()).length));
   const dias=rango(desde,hasta);
   if(repTipo==='resumen'){
-    const headers=['Documento','Empleado','Cargo','Turno','Días trabajados','Horas trabajadas','Retrasos','Min. retraso','Ausencias','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Extras aprobadas (h)'];
+    const headers=['Documento','Empleado','Cargo','Turno','Días trabajados','Horas trabajadas','Llegadas antes','Min. antes del turno','Llegadas tarde','Min. tarde','Salidas antes','Min. salida antes','Ausencias','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Extras aprobadas (h)'];
     const rows=emps.map(e=>{
-      let d=0,w=0,r=0,rm=0,aus=0,ed=0,en=0,dom=0;
-      dias.forEach(f=>{ const c=computeDay(e,f); if(c.worked!=null){d++;w+=c.worked;} if(c.esRetraso){r++;rm+=c.retraso;} if(!c.entrada&&c.sched&&f<hoy())aus++; ed+=c.extraD; en+=c.extraN; dom+=c.dominical; });
+      let d=0,w=0,an=0,am=0,r=0,rm=0,sa=0,sam=0,aus=0,ed=0,en=0,dom=0;
+      dias.forEach(f=>{ const c=computeDay(e,f); if(c.worked!=null){d++;w+=c.worked;} if(c.anticipado>0){an++;am+=c.anticipado;} if(c.esRetraso){r++;rm+=c.retraso;} if(c.salidaAnticipada>cfg().toleranciaMin){sa++;sam+=c.salidaAnticipada;} if(!c.entrada&&c.sched&&f<hoy())aus++; ed+=c.extraD; en+=c.extraN; dom+=c.dominical; });
       const apr=db.extras.filter(x=>x.empId===e.id&&x.estado==='aprobada'&&x.fecha>=desde&&x.fecha<=hasta).reduce((s,x)=>s+x.diurna+x.nocturna+x.dominical,0);
-      return [e.documento,e.nombre,e.cargo,e.turno,d,horas(w),r,rm,aus,horas(ed),horas(en),horas(dom),horas(apr)];
+      return [e.documento,e.nombre,e.cargo,e.turno,d,horas(w),an,am,r,rm,sa,sam,aus,horas(ed),horas(en),horas(dom),horas(apr)];
     });
     return {titulo:`Resumen de asistencia ${desde} a ${hasta}`,headers,rows};
   }
-  const headers=['Fecha','Día','Documento','Empleado','Programado','Ingreso','Salida','Almuerzo (min)','Descanso (min)','Horas trabajadas','Retraso (min)','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Alertas'];
+  const headers=['Fecha','Día','Documento','Empleado','Programado','Ingreso','Ingreso vs turno (min)','Salida','Salida vs turno (min)','Almuerzo (min)','Descanso (min)','Horas trabajadas','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Alertas'];
   const rows=[];
   dias.forEach(f=>emps.forEach(e=>{ const c=computeDay(e,f); if(!c.ms.length&&!c.sched) return;
-    rows.push([f,DIAS[dow(f)],e.documento,e.nombre,c.sched?c.sched.ini+'-'+c.sched.fin:'',c.entrada||'',c.salida||'',c.alm,c.des,c.worked!=null?horas(c.worked):'',c.esRetraso?c.retraso:0,horas(c.extraD),horas(c.extraN),horas(c.dominical),c.alertas.join('; ')]); }));
+    rows.push([f,DIAS[dow(f)],e.documento,e.nombre,c.sched?c.sched.ini+'-'+c.sched.fin:'',c.entrada||'',c.difIngreso??'',c.salida||'',c.difSalida??'',c.alm,c.des,c.worked!=null?horas(c.worked):'',horas(c.extraD),horas(c.extraN),horas(c.dominical),c.alertas.join('; ')]); }));
   return {titulo:`Detalle diario ${desde} a ${hasta}`,headers,rows};
 }
 function vReportes(){
@@ -722,6 +755,7 @@ function vConfig(){
   </div>
   <div class="card"><h3>Reglas y recargos</h3>
     <div class="row"><div><label>Tolerancia retraso (min)</label><input type="number" id="cTol" value="${c.toleranciaMin}"></div><div><label>Mínimo para contar extra (min)</label><input type="number" id="cMin" value="${c.minExtra}"></div></div>
+    <label><input type="checkbox" id="cAnt" style="width:auto" ${c.anticipadaExtra?'checked':''}> Contar el tiempo antes del inicio del turno como hora extra</label>
     <div class="row"><div><label>Inicio jornada nocturna</label><input type="time" id="cNI" value="${c.nocheIni}"></div><div><label>Fin jornada nocturna</label><input type="time" id="cNF" value="${c.nocheFin}"></div></div>
     <div class="row"><div><label>Extra diurna %</label><input type="number" id="rED" value="${c.recargos.extraDiurna}"></div><div><label>Extra nocturna %</label><input type="number" id="rEN" value="${c.recargos.extraNocturna}"></div></div>
     <div class="row"><div><label>Recargo nocturno %</label><input type="number" id="rN" value="${c.recargos.nocturno}"></div><div><label>Recargo dominical/festivo %</label><input type="number" id="rD" value="${c.recargos.dominical}"></div></div>
@@ -744,7 +778,7 @@ function guardarConfig(){
   const c=cfg();
   Object.keys(c.turnos).forEach(k=>{ c.turnos[k].ini=v('ti_'+k); c.turnos[k].fin=v('tf_'+k); });
   c.sabado={ini:v('sabI'),fin:v('sabF')}; c.almuerzoMin=n('cAlm'); c.descansoMin=n('cDes'); c.descansoSabMin=n('cDesS');
-  c.toleranciaMin=n('cTol'); c.minExtra=n('cMin'); c.nocheIni=v('cNI'); c.nocheFin=v('cNF');
+  c.toleranciaMin=n('cTol'); c.minExtra=n('cMin'); c.anticipadaExtra=document.getElementById('cAnt').checked; c.nocheIni=v('cNI'); c.nocheFin=v('cNF');
   c.recargos={extraDiurna:n('rED'),extraNocturna:n('rEN'),nocturno:n('rN'),dominical:n('rD')};
   c.festivos=v('cFes').split(/\s+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
   c.cargos=v('cCar').split('\n').map(x=>x.trim()).filter(Boolean);
