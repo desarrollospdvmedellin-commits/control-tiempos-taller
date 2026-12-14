@@ -226,12 +226,38 @@ let charts = [];
 // Horario programado de un empleado en una fecha (null = no programado: domingo o festivo)
 function getSched(emp, f){
   const c=cfg();
-  if(dow(f)===0 || c.festivos.includes(f)) return null;
+  if(dow(f)===0 || esFestivo(f)) return null;
   if(dow(f)===6) return {ini:c.sabado.ini, fin:c.sabado.fin, alm:0, desc:c.descansoSabMin, label:'Sábado'};
   const t=c.turnos[emp.turno]; if(!t) return null;
   return {ini:t.ini, fin:t.fin, alm:c.almuerzoMin, desc:c.descansoMin, label:t.nombre};
 }
-const esDominical = f => dow(f)===0 || cfg().festivos.includes(f);
+/* ---------- Festivos de Colombia (cálculo automático) ----------
+   Fijos: 1 ene, 1 may, 20 jul, 7 ago, 8 dic, 25 dic.
+   Ley Emiliani (se trasladan al lunes siguiente): Reyes, San José, San Pedro y San Pablo,
+   Asunción, Día de la Raza, Todos los Santos, Independencia de Cartagena.
+   Según Pascua: Jueves y Viernes Santo; Ascensión, Corpus Christi y Sagrado Corazón (trasladados a lunes). */
+const _festCache={};
+function pascua(y){ const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),
+  h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),
+  mes=Math.floor((h+l-7*m+114)/31),dia=((h+l-7*m+114)%31)+1; return new Date(y,mes-1,dia); }
+function festivosColombia(y){
+  if(_festCache[y]) return _festCache[y];
+  const out={}, put=(d,n)=>{ out[ymd(d)]=n; };
+  const lunes=d=>{ const x=new Date(d); const w=x.getDay(); if(w!==1) x.setDate(x.getDate()+((8-w)%7)); return x; };
+  const F=(m,d)=>new Date(y,m-1,d), P=pascua(y), PD=n=>{ const x=new Date(P); x.setDate(x.getDate()+n); return x; };
+  put(F(1,1),'Año Nuevo'); put(F(5,1),'Día del Trabajo'); put(F(7,20),'Día de la Independencia');
+  put(F(8,7),'Batalla de Boyacá'); put(F(12,8),'Inmaculada Concepción'); put(F(12,25),'Navidad');
+  put(lunes(F(1,6)),'Reyes Magos'); put(lunes(F(3,19)),'San José'); put(lunes(F(6,29)),'San Pedro y San Pablo');
+  put(lunes(F(8,15)),'Asunción de la Virgen'); put(lunes(F(10,12)),'Día de la Raza'); put(lunes(F(11,1)),'Todos los Santos');
+  put(lunes(F(11,11)),'Independencia de Cartagena');
+  put(PD(-3),'Jueves Santo'); put(PD(-2),'Viernes Santo');
+  put(lunes(PD(39)),'Ascensión del Señor'); put(lunes(PD(60)),'Corpus Christi'); put(lunes(PD(68)),'Sagrado Corazón');
+  return _festCache[y]=out;
+}
+// Nombre del festivo de una fecha (automático o agregado a mano en Configuración), o null
+function nombreFestivo(f){ return festivosColombia(+f.slice(0,4))[f] || (cfg().festivos.includes(f)?'Festivo adicional':null); }
+const esFestivo = f => !!nombreFestivo(f);
+const esDominical = f => dow(f)===0 || esFestivo(f);
 function isNight(m){ const ni=toMin(cfg().nocheIni), nf=toMin(cfg().nocheFin); m=((m%1440)+1440)%1440; return m>=ni || m<nf; }
 const marcasDe = (empId,f) => db.marcaciones.filter(x=>x.empId===empId&&x.fecha===f).sort((a,b)=>a.hora.localeCompare(b.hora));
 
@@ -375,10 +401,28 @@ async function verificar(d,p){
   try{ return await post({action:'login',documento:d,password:p}); }
   catch(e){ return {ok:false,error:'No hay conexión con la hoja. Revisa internet.'}; }
 }
+// Primer uso: si en la hoja no hay administrador, crea admin/admin123.
+// También limpia filas que no tengan el formato de la app (ej. una base pegada con solo cédula y nombre).
+async function inicializarHoja(){
+  if(!API_URL || !(await cargar())) return false;
+  const hayAdmin=db.empleados.some(e=>e.rol==='admin');
+  if(hayAdmin) return false;
+  const basura=db.empleados.filter(e=>!['admin','supervisor','empleado'].includes(e.rol)).map(e=>e.id).filter(Boolean);
+  if(basura.length) await post({action:'delete',tabla:'Empleados',ids:basura});
+  const regs=[{id:'admin-1',documento:'admin',nombre:'Administrador',cargo:'Coordinador/a',turno:'A',rol:'admin',password:'admin123',activo:true}];
+  if(!regs.length) return false;
+  const r=await post({action:'upsert',tabla:'Empleados',registros:regs});
+  if(r.ok) await post({action:'upsert',tabla:'Auditoria',registros:[{id:uid(),ts:new Date().toISOString(),usuario:'Sistema',accion:'Inicialización',detalle:`Administrador creado${basura.length?`; ${basura.length} filas sin formato eliminadas`:''}`}]});
+  return r.ok;
+}
 async function doLogin(){
   const d=document.getElementById('lDoc').value.trim(), p=document.getElementById('lPass').value;
   const btn=document.getElementById('lBtn'); btn.disabled=true; btn.textContent='Verificando…';
-  const r=await verificar(d,p);
+  let r=await verificar(d,p);
+  if(!r.ok && d==='admin' && p==='admin123'){
+    btn.textContent='Preparando la hoja…';
+    try{ if(await inicializarHoja()) r=await verificar(d,p); }catch(e){ console.error(e); }
+  }
   if(r.ok) await cargar();
   btn.disabled=false; btn.textContent=loginTab==='login'?'Ingresar':'Continuar a marcar';
   if(!r.ok) return toast(r.error);
@@ -459,7 +503,7 @@ function vDashboard(){
     if(c.entrada){ const fin=c.salida?toMin(c.salida):toMin(hhmm(new Date())); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
   const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada').length;
   const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
-  C().innerHTML=`<h2>Dashboard · ${DIAS[dow(hoy())]} ${hoy()}</h2>
+  C().innerHTML=`<h2>Dashboard · ${DIAS[dow(hoy())]} ${hoy()} ${nombreFestivo(hoy())?'<span class="badge b-warn">Festivo: '+nombreFestivo(hoy())+'</span>':''}</h2>
   <div class="grid">
     ${k(cnt['Presente'],'Presentes','var(--ok)')}${k(cnt['Ausente'],'Ausentes / sin marcar')}
     ${k(cnt['Almuerzo'],'En almuerzo','var(--warn)')}${k(cnt['Descanso'],'En descanso','var(--info)')}
@@ -493,7 +537,7 @@ function vMarcar(){
   C().innerHTML=`<h2>Marcación</h2>
   <div class="card" style="max-width:620px">
     <div class="clock" id="clk">${hhmm(new Date())}</div>
-    <div style="text-align:center" class="muted">${DIAS[dow(hoy())]} ${hoy()} · ${s?`${s.label}: ${s.ini} – ${s.fin}`:'Sin horario programado (dominical/festivo)'}</div>
+    <div style="text-align:center" class="muted">${DIAS[dow(hoy())]} ${hoy()} · ${s?`${s.label}: ${s.ini} – ${s.fin}`:(nombreFestivo(hoy())?'Festivo: '+nombreFestivo(hoy())+' (recargo dominical/festivo)':'Domingo (recargo dominical)')}</div>
     <div style="text-align:center" class="mt">Estado: ${badgeEstado(estadoActual(emp))}</div>
     <div class="marcbtns">${botonesMarcacion(emp,'marcarYo')}</div>${acc.length?'':'<div class="muted mt" style="text-align:center">Jornada cerrada por hoy.</div>'}
   </div>
@@ -513,7 +557,7 @@ function vMisRegistros(){
   C().innerHTML=`<h2>Mis registros</h2>
   <div class="row card"><div><label>Desde</label><input type="date" id="mrD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="mrH" value="${hasta}"></div><div style="flex:0"><button onclick="vMisRegistros()">Filtrar</button></div></div>
   <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Programado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Salida</th><th>Salida vs turno</th><th>Almuerzo</th><th>Descanso</th><th>Trabajadas</th><th>Extra</th><th>Alertas</th></tr>
-  ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
+  ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}${nombreFestivo(f)?' <span class="badge b-warn">Festivo</span>':''}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
   </table></div>`;
 }
 function rango(d,h){ const out=[]; let f=d; let n=0; while(f<=h&&n<400){ out.push(f); f=addDays(f,1); n++; } return out; }
@@ -579,7 +623,9 @@ function importarExcel(file){
       const doc=pick(o,/doc|c[eé]dula|identif/i), nom=pick(o,/nombre/i); if(!doc&&!nom) return;
       let tur=pick(o,/turno/i).toUpperCase().replace('TURNO','').trim(); if(!cfg().turnos[tur]) tur='';
       let rol=pick(o,/rol/i).toLowerCase(); rol=rol.startsWith('adm')?'admin':rol.startsWith('sup')||rol.startsWith('jef')?'supervisor':'empleado';
-      const d={documento:doc,nombre:nom.toUpperCase(),cargo:pick(o,/cargo/i),turno:tur};
+      const ex0=doc&&db.empleados.find(e=>e.documento===doc);
+      // Si el Excel no trae cargo o turno: nuevos quedan como Técnico / Turno A (se pueden editar después)
+      const d={documento:doc,nombre:nom.toUpperCase().replace(/\s+/g,' '),cargo:pick(o,/cargo/i)||(ex0?'':'Técnico'),turno:tur||(ex0?'':'A')};
       const ex=doc&&db.empleados.find(e=>e.documento===doc);
       if(ex){ Object.keys(d).forEach(k=>{ if(d[k]) ex[k]=d[k]; }); cambios.push({id:ex.id,...Object.fromEntries(Object.entries(d).filter(([k,v])=>v))}); act++; }
       else{ const n={id:uid(),...d,rol,activo:true}; db.empleados.push(API_URL?n:{...n,password:passInicial(doc)||uid()}); cambios.push({...n,password:passInicial(doc)||uid()}); nuevos++; }
@@ -596,7 +642,7 @@ function vMarcaciones(){
   const f=document.getElementById('mF')?.value||hoy();
   const lista=db.empleados.filter(e=>e.activo!==false).map(e=>({e,c:computeDay(e,f)})).filter(x=>x.c.ms.length||x.c.sched&&x.e.rol!=='admin');
   C().innerHTML=`<h2>Marcaciones</h2>
-  <div class="row card"><div style="max-width:220px"><label>Fecha</label><input type="date" id="mF" value="${f}" onchange="vMarcaciones()"></div><div class="muted">${DIAS[dow(f)]}${esDominical(f)?' · Dominical/festivo':''}</div></div>
+  <div class="row card"><div style="max-width:220px"><label>Fecha</label><input type="date" id="mF" value="${f}" onchange="vMarcaciones()"></div><div class="muted">${DIAS[dow(f)]}${nombreFestivo(f)?' · <span class="badge b-warn">Festivo: '+nombreFestivo(f)+'</span>':dow(f)===0?' · Dominical':''}</div></div>
   <div class="tablewrap mt"><table><tr><th>Empleado</th><th>Programado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Almuerzo</th><th>Descanso</th><th>Salida</th><th>Salida vs turno</th><th>Trabajadas</th><th>Extra D/N/Dom</th><th>Alertas</th><th></th></tr>
   ${lista.map(({e,c})=>`<tr><td>${esc(e.nombre)}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.worked)}</td>
   <td>${fmtH(c.extraD)} / ${fmtH(c.extraN)} / ${fmtH(c.dominical)}</td>
@@ -694,7 +740,7 @@ function construirReporte(desde,hasta,empSel){
   const headers=['Fecha','Día','Documento','Empleado','Programado','Ingreso','Ingreso vs turno (min)','Salida','Salida vs turno (min)','Almuerzo (min)','Descanso (min)','Horas trabajadas','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Alertas'];
   const rows=[];
   dias.forEach(f=>emps.forEach(e=>{ const c=computeDay(e,f); if(!c.ms.length&&!c.sched) return;
-    rows.push([f,DIAS[dow(f)],e.documento,e.nombre,c.sched?c.sched.ini+'-'+c.sched.fin:'',c.entrada||'',c.difIngreso??'',c.salida||'',c.difSalida??'',c.alm,c.des,c.worked!=null?horas(c.worked):'',horas(c.extraD),horas(c.extraN),horas(c.dominical),c.alertas.join('; ')]); }));
+    rows.push([f,DIAS[dow(f)]+(nombreFestivo(f)?' (Festivo: '+nombreFestivo(f)+')':''),e.documento,e.nombre,c.sched?c.sched.ini+'-'+c.sched.fin:'',c.entrada||'',c.difIngreso??'',c.salida||'',c.difSalida??'',c.alm,c.des,c.worked!=null?horas(c.worked):'',horas(c.extraD),horas(c.extraN),horas(c.dominical),c.alertas.join('; ')]); }));
   return {titulo:`Detalle diario ${desde} a ${hasta}`,headers,rows};
 }
 function vReportes(){
@@ -762,7 +808,9 @@ function vConfig(){
     <label><input type="checkbox" id="cGeo" style="width:auto" ${c.geo?'checked':''}> Guardar ubicación GPS al marcar (opcional)</label>
   </div>
   <div class="card"><h3>Festivos y cargos</h3>
-    <label>Festivos (uno por línea, AAAA-MM-DD)</label><textarea id="cFes" rows="6">${c.festivos.join('\n')}</textarea>
+    <label>Festivos de Colombia ${new Date().getFullYear()} (automáticos)</label>
+    <div class="tablewrap" style="max-height:180px"><table>${Object.entries({...festivosColombia(new Date().getFullYear()),...festivosColombia(new Date().getFullYear()+1)}).sort().map(([f,n])=>`<tr><td>${f}</td><td>${DIAS[dow(f)].slice(0,3)}</td><td>${n}</td></tr>`).join('')}</table></div>
+    <label>Días adicionales sin turno (opcional, uno por línea, AAAA-MM-DD)</label><textarea id="cFes" rows="3">${c.festivos.join('\n')}</textarea>
     <label>Cargos (uno por línea)</label><textarea id="cCar" rows="6">${c.cargos.join('\n')}</textarea>
   </div>
   <div class="card"><h3>Datos y respaldo</h3>
