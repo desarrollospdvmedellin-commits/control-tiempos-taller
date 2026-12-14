@@ -85,7 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
-const VERSION = '2026-12-14 e';
+const VERSION = '2026-12-14 f';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -368,7 +368,7 @@ function botonesMarcacion(emp, fn){
   return Object.keys(TIPOS).map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" ${acc.includes(t)?'':'disabled style="opacity:.35;cursor:not-allowed"'} onclick="${fn}('${t}')">${ICONOS[t]} ${TIPOS[t]}</button>`).join('');
 }
 function badgeEstado(e){
-  const m={'Presente':'b-ok','Almuerzo':'b-warn','Descanso':'b-info','Horas extra':'b-bad','Salió':'b-mut','Ausente':'b-mut'};
+  const m={'Presente':'b-ok','Almuerzo':'b-warn','Descanso':'b-info','Horas extra':'b-bad','Salió':'b-mut','Ausente':'b-mut','Jornada completa':'b-ok','Con horas extra':'b-bad','Sin salida':'b-warn','Sin turno':'b-mut'};
   return `<span class="badge ${m[e]||'b-mut'}">${e}</span>`;
 }
 // Crea / actualiza la solicitud automática de horas extra del día
@@ -554,40 +554,65 @@ async function guardarPass(){
 }
 
 /* ---------- Dashboard ---------- */
+// Fecha que se está revisando en el Dashboard (por defecto hoy)
+let dashFecha=null;
+// Estado de un empleado en una fecha: hoy = estado en vivo; días anteriores = cómo cerró el día
+function estadoEnFecha(emp,f){
+  if(f===hoy()) return estadoActual(emp);
+  const c=computeDay(emp,f);
+  if(!c.entrada) return c.sched?'Ausente':'Sin turno';
+  if(!c.salida) return 'Sin salida';
+  return (c.extraD+c.extraN+c.dominical)>0?'Con horas extra':'Jornada completa';
+}
+function cambiarDia(n){ dashFecha=n==='hoy'?hoy():addDays(dashFecha||hoy(),n); if(dashFecha>hoy()) dashFecha=hoy(); renderApp(); }
 function vDashboard(){
-  const act=db.empleados.filter(e=>e.activo!==false&&e.rol!=='admin'||e.activo!==false&&marcasDe(e.id,hoy()).length);
-  const cnt={'Presente':0,'Ausente':0,'Almuerzo':0,'Descanso':0,'Horas extra':0,'Salió':0};
-  let retr=0, trab=0;
-  let antes=0;
-  act.forEach(e=>{ cnt[estadoActual(e)]++; const c=computeDay(e,hoy()); if(c.esRetraso) retr++; if(c.anticipado>0) antes++;
-    if(c.entrada){ const fin=c.salida?toMin(c.salida):toMin(hhmm(new Date())); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
+  const f=dashFecha||hoy(), esHoy=f===hoy();
+  const act=db.empleados.filter(e=>e.activo!==false&&e.rol!=='admin'||marcasDe(e.id,f).length);
+  const cnt=esHoy?{'Presente':0,'Ausente':0,'Almuerzo':0,'Descanso':0,'Horas extra':0,'Salió':0}
+                 :{'Jornada completa':0,'Con horas extra':0,'Sin salida':0,'Ausente':0,'Sin turno':0};
+  let retr=0, antes=0, trab=0, asist=0, extra=0, salAnt=0;
+  act.forEach(e=>{ const st=estadoEnFecha(e,f); cnt[st]=(cnt[st]||0)+1; const c=computeDay(e,f);
+    if(c.entrada) asist++; if(c.esRetraso) retr++; if(c.anticipado>0) antes++; if(c.salidaAnticipada>cfg().toleranciaMin) salAnt++;
+    extra+=c.extraD+c.extraN+c.dominical;
+    if(c.entrada){ const fin=c.salida?toMin(c.salida):(esHoy?toMin(hhmm(new Date())):toMin(c.entrada)); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
   const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada').length;
   const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
-  C().innerHTML=`<h2>Dashboard · ${DIAS[dow(hoy())]} ${hoy()} ${nombreFestivo(hoy())?'<span class="badge b-warn">Festivo: '+nombreFestivo(hoy())+'</span>':''}</h2>
+  const minFecha=addDays(hoy(),-DIAS_CARGA);
+  C().innerHTML=`
+  <div class="row" style="align-items:center;margin-bottom:12px">
+    <h2 style="margin:0;flex:3">Dashboard · ${DIAS[dow(f)]} ${f} ${nombreFestivo(f)?'<span class="badge b-warn">Festivo: '+nombreFestivo(f)+'</span>':''} ${esHoy?'<span class="badge b-ok">En vivo</span>':'<span class="badge b-info">Día cerrado</span>'}</h2>
+    <div class="row" style="flex:2;justify-content:flex-end;align-items:center">
+      <button class="sec sm" style="flex:0" onclick="cambiarDia(-1)">◀</button>
+      <input type="date" style="max-width:170px" value="${f}" min="${minFecha}" max="${hoy()}" onchange="dashFecha=this.value||hoy();renderApp()">
+      <button class="sec sm" style="flex:0" onclick="cambiarDia(1)" ${esHoy?'disabled':''}>▶</button>
+      <button class="sm" style="flex:0" onclick="cambiarDia('hoy')" ${esHoy?'disabled':''}>Hoy</button>
+    </div>
+  </div>
   <div class="grid">
-    ${k(cnt['Presente'],'Presentes','var(--ok)')}${k(cnt['Ausente'],'Ausentes / sin marcar')}
-    ${k(cnt['Almuerzo'],'En almuerzo','var(--warn)')}${k(cnt['Descanso'],'En descanso','var(--info)')}
-    ${k(cnt['Horas extra'],'En horas extra','var(--bad)')}${k(retr,'Llegadas tarde hoy','var(--bad)')}${k(antes,'Llegadas antes del turno','var(--ok)')}
-    ${k(fmtH(trab),'Horas trabajadas hoy')}${k(pend,'Extras por aprobar','var(--warn)')}
+    ${esHoy
+      ? k(cnt['Presente'],'Presentes','var(--ok)')+k(cnt['Ausente'],'Ausentes / sin marcar')+k(cnt['Almuerzo'],'En almuerzo','var(--warn)')+k(cnt['Descanso'],'En descanso','var(--info)')+k(cnt['Horas extra'],'En horas extra','var(--bad)')
+      : k(asist,'Asistieron','var(--ok)')+k(cnt['Ausente'],'Ausentes')+k(cnt['Sin salida'],'Sin marcar salida','var(--warn)')+k(cnt['Con horas extra'],'Con horas extra','var(--bad)')+k(salAnt,'Salieron antes','var(--warn)')}
+    ${k(retr,'Llegadas tarde','var(--bad)')}${k(antes,'Llegadas antes del turno','var(--ok)')}
+    ${k(fmtH(trab),'Horas trabajadas')}${esHoy?k(pend,'Extras por aprobar','var(--warn)'):k(fmtH(extra),'Horas extra del día','var(--bad)')}
   </div>
   <div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
     <div class="card"><h3>Estado del personal</h3><canvas id="ch1" height="220"></canvas></div>
-    <div class="card"><h3>Horas trabajadas · últimos 7 días</h3><canvas id="ch2" height="220"></canvas></div>
-    <div class="card"><h3>Retrasos · últimos 7 días</h3><canvas id="ch3" height="220"></canvas></div>
+    <div class="card"><h3>Horas trabajadas · 7 días hasta ${f.slice(5)}</h3><canvas id="ch2" height="220"></canvas></div>
+    <div class="card"><h3>Llegadas tarde · 7 días hasta ${f.slice(5)}</h3><canvas id="ch3" height="220"></canvas></div>
   </div>
-  <div class="card mt"><h3>Personal en este momento</h3><div class="tablewrap"><table>
-    <tr><th>Empleado</th><th>Cargo</th><th>Turno</th><th>Estado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Alertas</th></tr>
-    ${act.map(e=>{const c=computeDay(e,hoy());return `<tr><td>${esc(e.nombre)}</td><td>${esc(e.cargo)}</td><td>${esc(e.turno)}</td><td>${badgeEstado(estadoActual(e))}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`}).join('')}
+  <div class="card mt"><h3>${esHoy?'Personal en este momento':'Personal ese día'}</h3><div class="tablewrap"><table>
+    <tr><th>Empleado</th><th>Turno</th><th>Estado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Salida</th><th>Salida vs turno</th><th>Trabajadas</th><th>Alertas</th></tr>
+    ${act.map(e=>{const c=computeDay(e,f);return `<tr><td>${esc(e.nombre)}</td><td>${c.sched?esc(c.sched.label):'—'}</td><td>${badgeEstado(estadoEnFecha(e,f))}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.worked)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`}).join('')}
   </table></div></div>`;
   if(typeof Chart==='undefined') return;
-  const dias=[...Array(7)].map((_,i)=>addDays(hoy(),i-6));
-  const hrs=dias.map(f=>horas(act.reduce((s,e)=>s+(computeDay(e,f).worked||0),0)));
-  const rts=dias.map(f=>act.filter(e=>computeDay(e,f).esRetraso).length);
-  const tc=getComputedStyle(document.body).getPropertyValue('--text');
-  Chart.defaults.color=tc;
-  charts.push(new Chart(ch1,{type:'pie',data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:['#1f9d55','#9ca3af','#d97706','#0e7490','#d32f2f','#6b7280']}]}}));
-  charts.push(new Chart(ch2,{type:'bar',data:{labels:dias.map(f=>f.slice(5)),datasets:[{label:'Horas',data:hrs,backgroundColor:'#1554c0'}]},options:{plugins:{legend:{display:false}}}}));
-  charts.push(new Chart(ch3,{type:'line',data:{labels:dias.map(f=>f.slice(5)),datasets:[{label:'Retrasos',data:rts,borderColor:'#d32f2f',tension:.3}]},options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
+  const dias=[...Array(7)].map((_,i)=>addDays(f,i-6));
+  const hrs=dias.map(d=>horas(act.reduce((s,e)=>s+(computeDay(e,d).worked||0),0)));
+  const rts=dias.map(d=>act.filter(e=>computeDay(e,d).esRetraso).length);
+  Chart.defaults.color=getComputedStyle(document.body).getPropertyValue('--text');
+  const colores={'Presente':'#1f9d55','Jornada completa':'#1f9d55','Ausente':'#9ca3af','Almuerzo':'#d97706','Sin salida':'#d97706','Descanso':'#0e7490','Horas extra':'#d32f2f','Con horas extra':'#d32f2f','Salió':'#6b7280','Sin turno':'#cbd5e1'};
+  charts.push(new Chart(ch1,{type:'pie',data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:Object.keys(cnt).map(x=>colores[x])}]}}));
+  charts.push(new Chart(ch2,{type:'bar',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Horas',data:hrs,backgroundColor:dias.map(d=>d===f?'#0b3a8c':'#7aa2e3')}]},options:{plugins:{legend:{display:false}}}}));
+  charts.push(new Chart(ch3,{type:'line',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Llegadas tarde',data:rts,borderColor:'#d32f2f',tension:.3}]},options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
 }
 
 /* ---------- Marcar ---------- */
