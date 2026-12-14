@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Control Tiempos Taller · Centro de Servicio</title>
+<!-- Librerías externas (CDN) -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+<style>
+/* ===================== ESTILOS ===================== */
+:root{
+  --bg:#f4f5f7; --panel:#ffffff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb;
+  --brand:#0b3a8c; --brand2:#1554c0; --ok:#1f9d55; --warn:#d97706; --bad:#d32f2f; --info:#0e7490;
+  --shadow:0 1px 3px rgba(0,0,0,.08);
+}
+body.dark{
+  --bg:#12151c; --panel:#1b2029; --text:#e6e9ef; --muted:#9aa3b2; --line:#2c333f;
+  --brand:#4d84e8; --brand2:#6b9bf0; --shadow:0 1px 3px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:8px 14px;background:var(--brand);color:#fff}
+button:hover{background:var(--brand2)}
+button.sec{background:transparent;color:var(--text);border:1px solid var(--line)}
+button.ok{background:var(--ok)} button.bad{background:var(--bad)} button.warn{background:var(--warn)}
+button.sm{padding:4px 10px;font-size:12px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);width:100%}
+label{font-size:12px;color:var(--muted);display:block;margin:8px 0 4px}
+table{width:100%;border-collapse:collapse;background:var(--panel)}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--muted);font-weight:600;background:var(--bg);position:sticky;top:0}
+.tablewrap{overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.row>*{flex:1;min-width:140px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kpi .v{font-size:28px;font-weight:700} .kpi .l{color:var(--muted);font-size:12px}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
+.b-ok{background:#d1fae5;color:#065f46} .b-warn{background:#fef3c7;color:#92400e} .b-bad{background:#fee2e2;color:#991b1b}
+.b-info{background:#dbeafe;color:#1e3a8a} .b-mut{background:#e5e7eb;color:#374151}
+.muted{color:var(--muted)} .right{text-align:right} .mt{margin-top:14px}
+h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
+/* Layout */
+#layout{display:flex;min-height:100vh}
+#side{width:220px;background:var(--brand);color:#fff;padding:16px 10px;flex-shrink:0}
+#side .logo{font-weight:800;font-size:18px;padding:4px 10px 16px}
+#side .logo small{display:block;font-weight:400;font-size:11px;opacity:.8}
+#side a{display:block;color:#fff;text-decoration:none;padding:9px 12px;border-radius:8px;opacity:.85;margin-bottom:2px}
+#side a.act,#side a:hover{background:rgba(255,255,255,.15);opacity:1}
+#main{flex:1;padding:20px;min-width:0}
+#top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px;flex-wrap:wrap}
+/* Login */
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+#login .card{width:100%;max-width:420px}
+.tabs{display:flex;gap:6px;margin-bottom:14px}
+.tabs button{flex:1}
+/* Marcación */
+.clock{font-size:52px;font-weight:800;text-align:center;letter-spacing:2px}
+.marcbtns{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:14px}
+.marcbtns button{padding:18px;font-size:16px;font-weight:600}
+/* Modal */
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+#modal .card{max-width:640px;width:100%;max-height:90vh;overflow:auto}
+#toast{position:fixed;bottom:20px;right:20px;background:#111;color:#fff;padding:10px 16px;border-radius:8px;display:none;z-index:60}
+@media(max-width:800px){#layout{flex-direction:column}#side{width:100%;display:flex;flex-wrap:wrap;gap:4px}#side .logo{width:100%}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"><div class="card" id="modalBody"></div></div>
+<div id="toast"></div>
+
+<script>
+/* =====================================================================
+   Control Tiempos Taller · Control de asistencia del Centro de Servicio
+   Archivo único. Datos guardados en localStorage de este navegador.
+   ===================================================================== */
+
+/* ====== CONEXIÓN CON GOOGLE SHEETS ======
+   Pega aquí la URL de la implementación de tu Apps Script (termina en /exec).
+   Si la dejas vacía, la app funciona solo en este navegador (modo local). */
+const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
+const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
+
+const DB_KEY = 'controltiempos_v1';
+const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
+  'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
+const TIPOS = {
+  entrada:'Ingreso', inicio_almuerzo:'Salida a almuerzo', fin_almuerzo:'Regreso de almuerzo',
+  inicio_descanso:'Inicio descanso', fin_descanso:'Fin descanso', salida:'Salida'
+};
+const ROLES = {admin:'Administrador', supervisor:'Supervisor/Jefe', empleado:'Empleado/Técnico'};
+
+/* ---------- Utilidades ---------- */
+const pad = n => String(n).padStart(2,'0');
+const ymd = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const hhmm = d => pad(d.getHours())+':'+pad(d.getMinutes());
+const hoy = () => ymd(new Date());
+const uid = () => Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const toMin = s => { if(!s) return null; const [h,m]=s.split(':').map(Number); return h*60+m; };
+const fmtH = min => { if(min==null) return '—'; const s=min<0?'-':''; min=Math.abs(Math.round(min)); return s+Math.floor(min/60)+'h '+pad(min%60)+'m'; };
+const horas = min => Math.round((min||0)/60*100)/100;
+const dow = f => { const [y,m,d]=f.split('-').map(Number); return new Date(y,m-1,d).getDay(); };
+const addDays = (f,n) => { const [y,m,d]=f.split('-').map(Number); return ymd(new Date(y,m-1,d+n)); };
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DIAS = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',2600); }
+function openModal(html){ document.getElementById('modalBody').innerHTML=html; document.getElementById('modal').style.display='flex'; }
+function closeModal(){ document.getElementById('modal').style.display='none'; }
+
+/* ---------- Base de datos (localStorage) ---------- */
+function defaultDB(){
+  return {
+    // En modo Sheets el administrador inicial lo crea el Apps Script en el primer ingreso
+    empleados: API_URL ? [] : [{id:uid(),documento:'admin',nombre:'Administrador',cargo:'Coordinador/a',turno:'A',rol:'admin',password:'admin123',activo:true}],
+    marcaciones:[], extras:[], auditoria:[],
+    config:{
+      turnos:{A:{nombre:'Turno A',ini:'07:00',fin:'14:45'}, B:{nombre:'Turno B',ini:'10:15',fin:'18:00'}, C:{nombre:'Turno C',ini:'08:15',fin:'16:00'}},
+      sabado:{ini:'07:30',fin:'14:00'},
+      almuerzoMin:45, descansoMin:10, descansoSabMin:30,
+      toleranciaMin:5, minExtra:15,
+      nocheIni:'19:00', nocheFin:'06:00',
+      recargos:{extraDiurna:25, extraNocturna:75, nocturno:35, dominical:90},
+      festivos:[], cargos:CARGOS_BASE.slice(), geo:false
+    }
+  };
+}
+function load(){
+  try{ const d=JSON.parse(localStorage.getItem(DB_KEY)); if(d&&d.empleados) { d.config={...defaultDB().config,...d.config}; return d; } }catch(e){}
+  return defaultDB();
+}
+let db = load();
+// Copia local (caché). La fuente de verdad es la hoja de Google cuando API_URL está configurada.
+function save(){ try{ localStorage.setItem(DB_KEY, JSON.stringify(db)); }catch(e){} }
+function audit(accion, detalle){
+  const reg={id:uid(), ts:new Date().toISOString(), usuario:user?user.nombre:'Kiosco', accion, detalle};
+  db.auditoria.unshift(reg); if(db.auditoria.length>500) db.auditoria.length=500;
+  put('auditoria', reg);
+}
+
+/* ---------- Sincronización con Google Sheets ----------
+   Cada cambio se guarda como una operación en una "cola". La cola se envía a la hoja
+   en orden; si no hay internet, queda guardada y se reintenta sola.
+   Solo se actualizan los registros que cambiaron (nunca se sobrescribe toda la hoja). */
+const TABLA = {empleados:'Empleados', marcaciones:'Marcaciones', extras:'Extras', auditoria:'Auditoria'};
+let cola = JSON.parse(localStorage.getItem('ct_cola')||'[]');
+let syncEstado = API_URL ? 'ok' : 'local';
+let flushing = false;
+
+function guardarCola(){ localStorage.setItem('ct_cola', JSON.stringify(cola)); pintarSync(); }
+function enviar(op){ cola.push(op); guardarCola(); flush(); }
+// Guardar / actualizar registros (col = 'empleados' | 'marcaciones' | 'extras' | 'auditoria')
+function put(col, regs){
+  save(); if(!API_URL) return;
+  regs=[].concat(regs).map(r=>{ const o={...r}; if(col==='empleados'&&!o.password) delete o.password; return o; });
+  enviar({action:'upsert', tabla:TABLA[col], registros:regs});
+}
+function del(col, ids){ save(); if(API_URL) enviar({action:'delete', tabla:TABLA[col], ids:[].concat(ids)}); }
+function putConfig(){ save(); if(API_URL) enviar({action:'upsert', tabla:'Config', registros:[{id:'config', valor:JSON.stringify(db.config)}]}); }
+
+async function post(body){
+  const res = await fetch(API_URL, {method:'POST', body:JSON.stringify(body)}); // text/plain: evita el bloqueo CORS
+  return res.json();
+}
+async function flush(){
+  if(!API_URL || flushing || !cola.length){ pintarSync(); return; }
+  flushing=true; pintarSync();
+  while(cola.length){
+    let r;
+    try{ r = await post(cola[0]); }
+    catch(e){ syncEstado='error'; break; }              // sin conexión: se reintenta después
+    if(!r.ok){ console.error('La hoja rechazó la operación', cola[0], r.error); toast('Error al guardar en la hoja: '+r.error); }
+    cola.shift(); guardarCola(); if(r.ok) syncEstado='ok';
+  }
+  flushing=false; pintarSync();
+}
+function pintarSync(){
+  const el=document.getElementById('sync'); if(!el) return;
+  if(!API_URL){ el.innerHTML='<span class="badge b-mut">Modo local (sin hoja)</span>'; return; }
+  if(syncEstado==='error') el.innerHTML=`<span class="badge b-bad">⚠ Sin conexión · ${cola.length} pendientes</span>`;
+  else if(cola.length||flushing) el.innerHTML=`<span class="badge b-warn">↻ Guardando (${cola.length})</span>`;
+  else el.innerHTML='<span class="badge b-ok">● Guardado en Sheets</span>';
+}
+// Vuelve a aplicar en la copia local los cambios que aún no llegan a la hoja
+function aplicarLocal(op){
+  const col=Object.keys(TABLA).find(k=>TABLA[k]===op.tabla); if(!col) return;
+  if(op.action==='upsert') op.registros.forEach(r=>{
+    const rr={...r}; delete rr.password; const x=db[col].find(o=>o.id===rr.id);
+    if(x) Object.assign(x,rr); else (col==='auditoria'?db[col].unshift(rr):db[col].push(rr));
+  });
+  if(op.action==='delete') db[col]=db[col].filter(o=>!op.ids.includes(o.id));
+}
+// Descarga los datos de la hoja
+async function cargar(){
+  if(!API_URL) return true;
+  try{
+    const r = await fetch(API_URL+'?action=getAll&desde='+addDays(hoy(),-DIAS_CARGA)).then(r=>r.json());
+    if(!r.ok) throw new Error(r.error);
+    const d=r.data, json=s=>{ try{ return s?JSON.parse(s):null; }catch(e){ return null; } };
+    db.empleados   = d.empleados.map(e=>({...e, activo:e.activo!=='false'}));
+    db.marcaciones = d.marcaciones.map(m=>({...m, editado:m.editado==='true', geo:json(m.geo)}));
+    db.extras      = d.extras.map(x=>({...x, auto:x.auto==='true', diurna:+x.diurna||0, nocturna:+x.nocturna||0, dominical:+x.dominical||0}));
+    db.auditoria   = d.auditoria;
+    db.config      = {...defaultDB().config, ...(d.config||{})};
+    cola.forEach(aplicarLocal);
+    if(user && empById(user.id)) Object.assign(user, empById(user.id));
+    save(); if(!cola.length) syncEstado='ok'; pintarSync();
+    return true;
+  }catch(e){ console.error(e); syncEstado='error'; pintarSync(); return false; }
+}
+const cfg = () => db.config;
+const empById = id => db.empleados.find(e=>e.id===id);
+
+/* ---------- Sesión ---------- */
+let user = null;
+let view = 'dashboard';
+let charts = [];
+
+/* ---------- Reglas de negocio ---------- */
+// Horario programado de un empleado en una fecha (null = no programado: domingo o festivo)
+function getSched(emp, f){
+  const c=cfg();
+  if(dow(f)===0 || c.festivos.includes(f)) return null;
+  if(dow(f)===6) return {ini:c.sabado.ini, fin:c.sabado.fin, alm:0, desc:c.descansoSabMin, label:'Sábado'};
+  const t=c.turnos[emp.turno]; if(!t) return null;
+  return {ini:t.ini, fin:t.fin, alm:c.almuerzoMin, desc:c.descansoMin, label:t.nombre};
+}
+const esDominical = f => dow(f)===0 || cfg().festivos.includes(f);
+function isNight(m){ const ni=toMin(cfg().nocheIni), nf=toMin(cfg().nocheFin); m=((m%1440)+1440)%1440; return m>=ni || m<nf; }
+const marcasDe = (empId,f) => db.marcaciones.filter(x=>x.empId===empId&&x.fecha===f).sort((a,b)=>a.hora.localeCompare(b.hora));
+
+// Cálculo completo de un día para un empleado
+function computeDay(emp, f){
+  const ms=marcasDe(emp.id,f);
+  const entrada=ms.find(x=>x.tipo==='entrada')?.hora||null;
+  const salidas=ms.filter(x=>x.tipo==='salida'); const salida=salidas.length?salidas[salidas.length-1].hora:null;
+  const pares=(a,b)=>{ let t=0,o=null; ms.forEach(x=>{ if(x.tipo===a) o=toMin(x.hora); else if(x.tipo===b&&o!=null){ t+=toMin(x.hora)-o; o=null; } }); return {t,abierto:o!=null}; };
+  const alm=pares('inicio_almuerzo','fin_almuerzo'), des=pares('inicio_descanso','fin_descanso');
+  const sched=getSched(emp,f);
+  const worked = entrada&&salida ? Math.max(0,toMin(salida)-toMin(entrada)-alm.t) : null;
+  const retraso = sched&&entrada ? Math.max(0,toMin(entrada)-toMin(sched.ini)) : 0;
+  const esRetraso = retraso>cfg().toleranciaMin;
+  let extraD=0, extraN=0, dominical=0;
+  if(worked!=null){
+    if(!sched || esDominical(f)) dominical=worked;
+    else{
+      const ini=Math.max(toMin(sched.fin),toMin(entrada)), fin=toMin(salida);
+      for(let m=ini;m<fin;m++) isNight(m)?extraN++:extraD++;
+      if(extraD+extraN<cfg().minExtra){ extraD=0; extraN=0; }
+    }
+  }
+  const alertas=[];
+  if(esRetraso) alertas.push('Retraso '+retraso+' min');
+  if(sched&&sched.alm>0&&alm.t>sched.alm) alertas.push('Almuerzo +'+(alm.t-sched.alm)+' min');
+  if(sched&&des.t>sched.desc) alertas.push('Descanso +'+(des.t-sched.desc)+' min');
+  if(entrada&&!salida&&f<hoy()) alertas.push('Sin salida');
+  if(!entrada&&sched&&f<hoy()) alertas.push('Ausente');
+  return {ms,entrada,salida,alm:alm.t,des:des.t,sched,worked,retraso,esRetraso,extraD,extraN,dominical,alertas,ultimo:ms.length?ms[ms.length-1].tipo:null};
+}
+// Estado actual (hoy)
+function estadoActual(emp){
+  const ms=marcasDe(emp.id,hoy()); const u=ms.length?ms[ms.length-1].tipo:null;
+  if(!u) return 'Ausente';
+  if(u==='inicio_almuerzo') return 'Almuerzo';
+  if(u==='inicio_descanso') return 'Descanso';
+  if(u==='salida') return 'Salió';
+  const s=getSched(emp,hoy()); const now=toMin(hhmm(new Date()));
+  if(!s || now>toMin(s.fin)) return 'Horas extra';
+  return 'Presente';
+}
+function accionesPermitidas(emp){
+  const ms=marcasDe(emp.id,hoy()); const u=ms.length?ms[ms.length-1].tipo:null;
+  if(!u) return ['entrada'];
+  if(u==='inicio_almuerzo') return ['fin_almuerzo'];
+  if(u==='inicio_descanso') return ['fin_descanso'];
+  if(u==='salida') return [];
+  const a=[]; if(!ms.some(x=>x.tipo==='inicio_almuerzo')) a.push('inicio_almuerzo');
+  a.push('inicio_descanso','salida'); return a;
+}
+function badgeEstado(e){
+  const m={'Presente':'b-ok','Almuerzo':'b-warn','Descanso':'b-info','Horas extra':'b-bad','Salió':'b-mut','Ausente':'b-mut'};
+  return `<span class="badge ${m[e]||'b-mut'}">${e}</span>`;
+}
+// Crea / actualiza la solicitud automática de horas extra del día
+function syncExtra(empId,f){
+  const emp=empById(empId); if(!emp) return;
+  const c=computeDay(emp,f); const tot=c.extraD+c.extraN+c.dominical;
+  const i=db.extras.findIndex(x=>x.empId===empId&&x.fecha===f&&x.auto);
+  if(tot>0){
+    if(i>=0){ Object.assign(db.extras[i],{diurna:c.extraD,nocturna:c.extraN,dominical:c.dominical}); put('extras',db.extras[i]); }
+    else{ const x={id:uid(),empId,fecha:f,auto:true,diurna:c.extraD,nocturna:c.extraN,dominical:c.dominical,estado:'pendiente',motivo:'Calculado automáticamente',aprobadoPor:'',creado:new Date().toISOString()};
+      db.extras.push(x); put('extras',x); }
+  } else if(i>=0 && db.extras[i].estado==='pendiente'){ const id=db.extras[i].id; db.extras.splice(i,1); del('extras',id); }
+}
+function getGeo(){
+  return new Promise(res=>{
+    if(!cfg().geo||!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(p=>res({lat:+p.coords.latitude.toFixed(5),lng:+p.coords.longitude.toFixed(5)}),()=>res(null),{timeout:5000});
+  });
+}
+async function registrarMarca(emp,tipo){
+  if(!accionesPermitidas(emp).includes(tipo)) return toast('Acción no permitida en este momento');
+  const now=new Date(); const geo=await getGeo();
+  const m={id:uid(),empId:emp.id,fecha:ymd(now),tipo,hora:hhmm(now),origen:user?'app':'kiosco',editado:false,geo};
+  db.marcaciones.push(m); put('marcaciones',m);
+  audit('Marcación', `${emp.nombre}: ${TIPOS[tipo]} ${hhmm(now)}`);
+  if(tipo==='salida') syncExtra(emp.id,ymd(now));
+  toast(`${TIPOS[tipo]} registrado · ${hhmm(now)}`);
+}
+
+/* =====================================================================
+   PANTALLA DE INICIO: login + marcación rápida (kiosco)
+   ===================================================================== */
+let loginTab='login';
+function renderLogin(){
+  document.getElementById('app').innerHTML=`
+  <div id="login"><div class="card">
+    <div style="text-align:center;margin-bottom:14px">
+      <div style="font-size:24px;font-weight:800;color:var(--brand)">Control Tiempos Taller</div>
+      <div class="muted">Control de asistencia · Centro de Servicio</div>
+    </div>
+    <div class="tabs">
+      <button class="${loginTab==='login'?'':'sec'}" onclick="loginTab='login';renderLogin()">Iniciar sesión</button>
+      <button class="${loginTab==='kiosco'?'':'sec'}" onclick="loginTab='kiosco';renderLogin()">Marcación rápida</button>
+    </div>
+    <label>Documento</label><input id="lDoc" autocomplete="username">
+    <label>Contraseña</label><input id="lPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
+    <button class="mt" id="lBtn" style="width:100%" onclick="doLogin()">${loginTab==='login'?'Ingresar':'Continuar a marcar'}</button>
+    <div id="kioscoPanel"></div>
+    <div class="muted mt" style="font-size:12px;text-align:center">
+      <a href="#" onclick="toggleTheme();return false" style="color:var(--muted)">Tema claro/oscuro</a></div>
+  </div></div>`;
+}
+// Verifica documento y contraseña (en la hoja si está conectada; si no, en local)
+async function verificar(d,p){
+  if(!API_URL){ const e=db.empleados.find(x=>x.documento===d&&x.password===p&&x.activo!==false); return e?{ok:true,empleado:e}:{ok:false,error:'Documento o contraseña incorrectos'}; }
+  try{ return await post({action:'login',documento:d,password:p}); }
+  catch(e){ return {ok:false,error:'No hay conexión con la hoja. Revisa internet.'}; }
+}
+async function doLogin(){
+  const d=document.getElementById('lDoc').value.trim(), p=document.getElementById('lPass').value;
+  const btn=document.getElementById('lBtn'); btn.disabled=true; btn.textContent='Verificando…';
+  const r=await verificar(d,p);
+  if(r.ok) await cargar();
+  btn.disabled=false; btn.textContent=loginTab==='login'?'Ingresar':'Continuar a marcar';
+  if(!r.ok) return toast(r.error);
+  let e=empById(r.empleado.id);
+  if(!e){ e={...r.empleado, activo:r.empleado.activo!=='false'&&r.empleado.activo!==false}; db.empleados.push(e); }
+  if(loginTab==='kiosco'){ renderKiosco(e); return; }
+  user=e; sessionStorage.setItem('ct_user',e.id); audit('Inicio de sesión',e.nombre);
+  view = e.rol==='empleado'?'marcar':'dashboard'; renderApp();
+}
+function renderKiosco(emp){
+  const acc=accionesPermitidas(emp);
+  document.getElementById('kioscoPanel').innerHTML=`
+    <div class="mt card" style="text-align:center">
+      <div style="font-weight:700">${esc(emp.nombre)}</div>
+      <div class="muted">${esc(emp.cargo)} · Estado: ${badgeEstado(estadoActual(emp))}</div>
+      <div class="marcbtns">${acc.length?acc.map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" onclick="kioscoMarcar('${emp.id}','${t}')">${TIPOS[t]}</button>`).join(''):'<div class="muted">Jornada cerrada por hoy.</div>'}</div>
+    </div>`;
+}
+async function kioscoMarcar(id,t){
+  await registrarMarca(empById(id),t);
+  setTimeout(()=>{ loginTab='kiosco'; renderLogin(); },1200);
+}
+
+/* =====================================================================
+   APLICACIÓN
+   ===================================================================== */
+function menu(){
+  const r=user.rol;
+  const all=[['dashboard','📊 Dashboard',['admin','supervisor']],['marcar','⏱ Marcar',['admin','supervisor','empleado']],
+    ['misregistros','🗓 Mis registros',['admin','supervisor','empleado']],['empleados','👥 Empleados',['admin']],
+    ['marcaciones','📋 Marcaciones',['admin','supervisor']],['extras','⏳ Horas extra',['admin','supervisor','empleado']],
+    ['reportes','📑 Reportes',['admin','supervisor']],['auditoria','🛡 Auditoría',['admin']],['config','⚙ Configuración',['admin']]];
+  return all.filter(x=>x[2].includes(r));
+}
+function renderApp(){
+  charts.forEach(c=>c.destroy()); charts=[];
+  const m=menu(); if(!m.some(x=>x[0]===view)) view=m[0][0];
+  document.getElementById('app').innerHTML=`
+  <div id="layout">
+    <nav id="side"><div class="logo">Control Tiempos Taller<small>Centro de Servicio</small></div>
+      ${m.map(x=>`<a href="#" class="${x[0]===view?'act':''}" onclick="go('${x[0]}');return false">${x[1]}</a>`).join('')}
+    </nav>
+    <main id="main">
+      <div id="top"><div><b>${esc(user.nombre)}</b> <span class="muted">· ${ROLES[user.rol]}</span> <span id="sync"></span></div>
+        <div class="row" style="flex:0"><button class="sec sm" onclick="toggleTheme()">🌓 Tema</button>
+        <button class="sec sm" onclick="cambiarPass()">🔑 Contraseña</button><button class="sec sm" onclick="logout()">Salir</button></div></div>
+      <div id="content"></div>
+    </main>
+  </div>`;
+  ({dashboard:vDashboard,marcar:vMarcar,misregistros:vMisRegistros,empleados:vEmpleados,marcaciones:vMarcaciones,
+    extras:vExtras,reportes:vReportes,auditoria:vAuditoria,config:vConfig})[view]();
+  pintarSync();
+}
+function go(v){ view=v; renderApp(); }
+function logout(){ if(user) audit('Cierre de sesión',user.nombre); user=null; sessionStorage.removeItem('ct_user'); renderLogin(); }
+function toggleTheme(){ document.body.classList.toggle('dark'); localStorage.setItem('ct_theme',document.body.classList.contains('dark')?'dark':'light'); if(user) renderApp(); }
+const C = () => document.getElementById('content');
+
+function cambiarPass(){
+  openModal(`<h3>Cambiar contraseña</h3><label>Contraseña actual</label><input id="pa" type="password">
+  <label>Nueva contraseña</label><input id="pn" type="password"><div class="row mt"><button class="sec" onclick="closeModal()">Cancelar</button><button onclick="guardarPass()">Guardar</button></div>`);
+}
+async function guardarPass(){
+  const a=document.getElementById('pa').value,n=document.getElementById('pn').value;
+  if(n.length<4) return toast('Mínimo 4 caracteres');
+  const r=await verificar(user.documento,a); if(!r.ok) return toast('La contraseña actual no coincide');
+  if(!API_URL) empById(user.id).password=n;
+  put('empleados',{id:user.id,password:n}); audit('Cambio de contraseña',user.nombre); closeModal(); toast('Contraseña actualizada');
+}
+
+/* ---------- Dashboard ---------- */
+function vDashboard(){
+  const act=db.empleados.filter(e=>e.activo!==false&&e.rol!=='admin'||e.activo!==false&&marcasDe(e.id,hoy()).length);
+  const cnt={'Presente':0,'Ausente':0,'Almuerzo':0,'Descanso':0,'Horas extra':0,'Salió':0};
+  let retr=0, trab=0;
+  act.forEach(e=>{ cnt[estadoActual(e)]++; const c=computeDay(e,hoy()); if(c.esRetraso) retr++;
+    if(c.entrada){ const fin=c.salida?toMin(c.salida):toMin(hhmm(new Date())); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
+  const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada').length;
+  const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
+  C().innerHTML=`<h2>Dashboard · ${DIAS[dow(hoy())]} ${hoy()}</h2>
+  <div class="grid">
+    ${k(cnt['Presente'],'Presentes','var(--ok)')}${k(cnt['Ausente'],'Ausentes / sin marcar')}
+    ${k(cnt['Almuerzo'],'En almuerzo','var(--warn)')}${k(cnt['Descanso'],'En descanso','var(--info)')}
+    ${k(cnt['Horas extra'],'En horas extra','var(--bad)')}${k(retr,'Retrasos hoy','var(--bad)')}
+    ${k(fmtH(trab),'Horas trabajadas hoy')}${k(pend,'Extras por aprobar','var(--warn)')}
+  </div>
+  <div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    <div class="card"><h3>Estado del personal</h3><canvas id="ch1" height="220"></canvas></div>
+    <div class="card"><h3>Horas trabajadas · últimos 7 días</h3><canvas id="ch2" height="220"></canvas></div>
+    <div class="card"><h3>Retrasos · últimos 7 días</h3><canvas id="ch3" height="220"></canvas></div>
+  </div>
+  <div class="card mt"><h3>Personal en este momento</h3><div class="tablewrap"><table>
+    <tr><th>Empleado</th><th>Cargo</th><th>Turno</th><th>Estado</th><th>Ingreso</th><th>Alertas</th></tr>
+    ${act.map(e=>{const c=computeDay(e,hoy());return `<tr><td>${esc(e.nombre)}</td><td>${esc(e.cargo)}</td><td>${esc(e.turno)}</td><td>${badgeEstado(estadoActual(e))}</td><td>${c.entrada||'—'}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`}).join('')}
+  </table></div></div>`;
+  if(typeof Chart==='undefined') return;
+  const dias=[...Array(7)].map((_,i)=>addDays(hoy(),i-6));
+  const hrs=dias.map(f=>horas(act.reduce((s,e)=>s+(computeDay(e,f).worked||0),0)));
+  const rts=dias.map(f=>act.filter(e=>computeDay(e,f).esRetraso).length);
+  const tc=getComputedStyle(document.body).getPropertyValue('--text');
+  Chart.defaults.color=tc;
+  charts.push(new Chart(ch1,{type:'pie',data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:['#1f9d55','#9ca3af','#d97706','#0e7490','#d32f2f','#6b7280']}]}}));
+  charts.push(new Chart(ch2,{type:'bar',data:{labels:dias.map(f=>f.slice(5)),datasets:[{label:'Horas',data:hrs,backgroundColor:'#1554c0'}]},options:{plugins:{legend:{display:false}}}}));
+  charts.push(new Chart(ch3,{type:'line',data:{labels:dias.map(f=>f.slice(5)),datasets:[{label:'Retrasos',data:rts,borderColor:'#d32f2f',tension:.3}]},options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
+}
+
+/* ---------- Marcar ---------- */
+let clockTimer=null;
+function vMarcar(){
+  const emp=empById(user.id); const acc=accionesPermitidas(emp); const c=computeDay(emp,hoy()); const s=c.sched;
+  C().innerHTML=`<h2>Marcación</h2>
+  <div class="card" style="max-width:620px">
+    <div class="clock" id="clk">${hhmm(new Date())}</div>
+    <div style="text-align:center" class="muted">${DIAS[dow(hoy())]} ${hoy()} · ${s?`${s.label}: ${s.ini} – ${s.fin}`:'Sin horario programado (dominical/festivo)'}</div>
+    <div style="text-align:center" class="mt">Estado: ${badgeEstado(estadoActual(emp))}</div>
+    <div class="marcbtns">${acc.length?acc.map(t=>`<button class="${t==='salida'?'bad':t==='entrada'?'ok':''}" onclick="marcarYo('${t}')">${TIPOS[t]}</button>`).join(''):'<div class="muted" style="text-align:center">Jornada cerrada por hoy.</div>'}</div>
+  </div>
+  <div class="card mt" style="max-width:620px"><h3>Marcaciones de hoy</h3>
+    ${c.ms.length?`<table>${c.ms.map(m=>`<tr><td>${TIPOS[m.tipo]}</td><td class="right">${m.hora}</td></tr>`).join('')}</table>`:'<div class="muted">Aún no hay marcaciones.</div>'}
+    ${c.alertas.length?`<div class="mt">${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</div>`:''}
+  </div>`;
+  clearInterval(clockTimer); clockTimer=setInterval(()=>{const k=document.getElementById('clk'); if(k) k.textContent=hhmm(new Date()); else clearInterval(clockTimer);},1000);
+}
+async function marcarYo(t){ await registrarMarca(empById(user.id),t); renderApp(); }
+
+/* ---------- Mis registros ---------- */
+function vMisRegistros(){
+  const emp=empById(user.id);
+  const desde=document.getElementById('mrD')?.value||addDays(hoy(),-14), hasta=document.getElementById('mrH')?.value||hoy();
+  const filas=rango(desde,hasta).reverse().map(f=>({f,c:computeDay(emp,f)})).filter(x=>x.c.ms.length||x.c.sched);
+  C().innerHTML=`<h2>Mis registros</h2>
+  <div class="row card"><div><label>Desde</label><input type="date" id="mrD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="mrH" value="${hasta}"></div><div style="flex:0"><button onclick="vMisRegistros()">Filtrar</button></div></div>
+  <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Programado</th><th>Ingreso</th><th>Salida</th><th>Almuerzo</th><th>Descanso</th><th>Trabajadas</th><th>Extra</th><th>Alertas</th></tr>
+  ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${c.salida||'—'}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
+  </table></div>`;
+}
+function rango(d,h){ const out=[]; let f=d; let n=0; while(f<=h&&n<400){ out.push(f); f=addDays(f,1); n++; } return out; }
+
+/* ---------- Empleados (CRUD + importación Excel) ---------- */
+let empFiltro='';
+function incompleto(e){ return !e.documento||!e.nombre||!e.cargo||!e.turno||!cfg().cargos.includes(e.cargo); }
+function vEmpleados(){
+  const q=empFiltro.toLowerCase();
+  const lista=db.empleados.filter(e=>q==='__inc'?incompleto(e):(!q||(e.nombre+' '+e.documento+' '+e.cargo).toLowerCase().includes(q)));
+  const nInc=db.empleados.filter(incompleto).length;
+  C().innerHTML=`<h2>Empleados (${db.empleados.length})</h2>
+  <div class="row card">
+    <div><label>Buscar</label><input id="eq" value="${q==='__inc'?'':esc(empFiltro)}" oninput="empFiltro=this.value;vEmpleados();document.getElementById('eq').focus()"></div>
+    <div style="flex:0"><button class="sec" onclick="empFiltro=empFiltro==='__inc'?'':'__inc';vEmpleados()">${empFiltro==='__inc'?'Ver todos':'Incompletos ('+nInc+')'}</button></div>
+    <div style="flex:0"><button onclick="formEmp()">+ Nuevo</button></div>
+    <div style="flex:0"><button class="sec" onclick="document.getElementById('xl').click()">Importar Excel</button><input type="file" id="xl" accept=".xlsx,.xls,.csv" style="display:none" onchange="importarExcel(this.files[0])"></div>
+  </div>
+  <div class="tablewrap mt"><table><tr><th>Documento</th><th>Nombre</th><th>Cargo</th><th>Turno</th><th>Rol</th><th>Estado</th><th></th></tr>
+  ${lista.map(e=>`<tr><td>${esc(e.documento)}</td><td>${esc(e.nombre)} ${incompleto(e)?'<span class="badge b-warn">Incompleto</span>':''}</td><td>${esc(e.cargo)}</td><td>${esc(e.turno)}</td><td>${ROLES[e.rol]}</td>
+  <td>${e.activo!==false?'<span class="badge b-ok">Activo</span>':'<span class="badge b-mut">Inactivo</span>'}</td>
+  <td class="right"><button class="sm sec" onclick="formEmp('${e.id}')">Editar</button> <button class="sm bad" onclick="borrarEmp('${e.id}')">Eliminar</button></td></tr>`).join('')}
+  </table></div>
+  <p class="muted">Importar Excel: columnas <b>Documento, Nombre, Cargo, Turno</b> (y opcional Rol). La contraseña inicial de cada empleado es su documento.</p>`;
+}
+function formEmp(id){
+  const e=id?empById(id):{documento:'',nombre:'',cargo:'Técnico',turno:'A',rol:'empleado',password:'',activo:true};
+  const cargos=[...new Set([...cfg().cargos,e.cargo].filter(Boolean))];
+  openModal(`<h3>${id?'Editar':'Nuevo'} empleado</h3>
+  <div class="row"><div><label>Documento</label><input id="fDoc" value="${esc(e.documento)}"></div><div><label>Nombre completo</label><input id="fNom" value="${esc(e.nombre)}"></div></div>
+  <div class="row"><div><label>Cargo</label><select id="fCar">${cargos.map(c=>`<option ${c===e.cargo?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <div><label>Turno</label><select id="fTur">${Object.entries(cfg().turnos).map(([k,t])=>`<option value="${k}" ${k===e.turno?'selected':''}>${t.nombre} (${t.ini}–${t.fin})</option>`).join('')}</select></div></div>
+  <div class="row"><div><label>Rol</label><select id="fRol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${k===e.rol?'selected':''}>${v}</option>`).join('')}</select></div>
+  <div><label>Contraseña ${id?'(vacío = no cambiar)':'(vacío = documento)'}</label><input id="fPas" type="password"></div>
+  <div><label>Estado</label><select id="fAct"><option value="1" ${e.activo!==false?'selected':''}>Activo</option><option value="0" ${e.activo===false?'selected':''}>Inactivo</option></select></div></div>
+  <div class="row mt"><button class="sec" onclick="closeModal()">Cancelar</button><button onclick="guardarEmp('${id||''}')">Guardar</button></div>`);
+}
+function guardarEmp(id){
+  const v=k=>document.getElementById(k).value.trim();
+  const d={documento:v('fDoc'),nombre:v('fNom'),cargo:v('fCar'),turno:v('fTur'),rol:v('fRol'),activo:v('fAct')==='1'};
+  if(!d.documento||!d.nombre) return toast('Documento y nombre son obligatorios');
+  if(db.empleados.some(e=>e.documento===d.documento&&e.id!==id)) return toast('Ya existe un empleado con ese documento');
+  const p=document.getElementById('fPas').value;
+  if(id){ const e=empById(id); Object.assign(e,d); if(p&&!API_URL) e.password=p;
+    put('empleados',{id,...d,...(p?{password:p}:{})}); audit('Edición de empleado',d.nombre); if(user.id===id) Object.assign(user,e); }
+  else{ const nid=uid(); db.empleados.push({id:nid,...d,...(API_URL?{}:{password:p||d.documento})});
+    put('empleados',{id:nid,...d,password:p||d.documento}); audit('Creación de empleado',d.nombre); }
+  closeModal(); vEmpleados(); toast('Empleado guardado');
+}
+function borrarEmp(id){
+  if(id===user.id) return toast('No puedes eliminar tu propio usuario');
+  const e=empById(id);
+  if(!confirm(`¿Eliminar a ${e.nombre}? Sus marcaciones se conservarán pero quedarán sin empleado. Si solo dejó de trabajar, mejor márcalo como Inactivo.`)) return;
+  db.empleados=db.empleados.filter(x=>x.id!==id); del('empleados',id); audit('Eliminación de empleado',e.nombre); vEmpleados();
+}
+function importarExcel(file){
+  if(!file) return; const r=new FileReader();
+  r.onload=ev=>{
+    const wb=XLSX.read(ev.target.result,{type:'array'}); const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+    const pick=(o,re)=>{ const k=Object.keys(o).find(k=>re.test(k)); return k?String(o[k]).trim():''; };
+    let nuevos=0,act=0; const cambios=[];
+    rows.forEach(o=>{
+      const doc=pick(o,/doc|c[eé]dula|identif/i), nom=pick(o,/nombre/i); if(!doc&&!nom) return;
+      let tur=pick(o,/turno/i).toUpperCase().replace('TURNO','').trim(); if(!cfg().turnos[tur]) tur='';
+      let rol=pick(o,/rol/i).toLowerCase(); rol=rol.startsWith('adm')?'admin':rol.startsWith('sup')||rol.startsWith('jef')?'supervisor':'empleado';
+      const d={documento:doc,nombre:nom.toUpperCase(),cargo:pick(o,/cargo/i),turno:tur};
+      const ex=doc&&db.empleados.find(e=>e.documento===doc);
+      if(ex){ Object.keys(d).forEach(k=>{ if(d[k]) ex[k]=d[k]; }); cambios.push({id:ex.id,...Object.fromEntries(Object.entries(d).filter(([k,v])=>v))}); act++; }
+      else{ const n={id:uid(),...d,rol,activo:true}; db.empleados.push(API_URL?n:{...n,password:doc||uid()}); cambios.push({...n,password:doc||uid()}); nuevos++; }
+    });
+    for(let i=0;i<cambios.length;i+=100) put('empleados',cambios.slice(i,i+100));
+    audit('Importación Excel',`${nuevos} nuevos, ${act} actualizados`); vEmpleados();
+    toast(`${nuevos} nuevos · ${act} actualizados`);
+  };
+  r.readAsArrayBuffer(file);
+}
+
+/* ---------- Marcaciones (supervisión y corrección) ---------- */
+function vMarcaciones(){
+  const f=document.getElementById('mF')?.value||hoy();
+  const lista=db.empleados.filter(e=>e.activo!==false).map(e=>({e,c:computeDay(e,f)})).filter(x=>x.c.ms.length||x.c.sched&&x.e.rol!=='admin');
+  C().innerHTML=`<h2>Marcaciones</h2>
+  <div class="row card"><div style="max-width:220px"><label>Fecha</label><input type="date" id="mF" value="${f}" onchange="vMarcaciones()"></div><div class="muted">${DIAS[dow(f)]}${esDominical(f)?' · Dominical/festivo':''}</div></div>
+  <div class="tablewrap mt"><table><tr><th>Empleado</th><th>Programado</th><th>Ingreso</th><th>Almuerzo</th><th>Descanso</th><th>Salida</th><th>Trabajadas</th><th>Retraso</th><th>Extra D/N/Dom</th><th>Alertas</th><th></th></tr>
+  ${lista.map(({e,c})=>`<tr><td>${esc(e.nombre)}</td><td>${c.sched?c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${c.salida||'—'}</td><td>${fmtH(c.worked)}</td>
+  <td>${c.esRetraso?`<span class="badge b-bad">${c.retraso} min</span>`:'—'}</td><td>${fmtH(c.extraD)} / ${fmtH(c.extraN)} / ${fmtH(c.dominical)}</td>
+  <td>${c.alertas.filter(a=>!a.startsWith('Retraso')).map(a=>`<span class="badge b-warn">${a}</span>`).join(' ')}</td>
+  <td><button class="sm sec" onclick="editarDia('${e.id}','${f}')">Editar</button></td></tr>`).join('')}
+  </table></div>`;
+}
+function editarDia(empId,f){
+  const e=empById(empId); const ms=marcasDe(empId,f);
+  openModal(`<h3>${esc(e.nombre)} · ${f}</h3>
+  <table>${ms.map(m=>`<tr><td><select id="t_${m.id}">${Object.entries(TIPOS).map(([k,v])=>`<option value="${k}" ${k===m.tipo?'selected':''}>${v}</option>`).join('')}</select></td>
+  <td><input type="time" id="h_${m.id}" value="${m.hora}"></td><td><button class="sm" onclick="guardarMarca('${m.id}')">Guardar</button> <button class="sm bad" onclick="borrarMarca('${m.id}')">X</button></td></tr>`).join('')||'<tr><td class="muted">Sin marcaciones</td></tr>'}</table>
+  <h3 class="mt">Agregar marcación</h3>
+  <div class="row"><div><select id="nT">${Object.entries(TIPOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div><div><input type="time" id="nH"></div><div style="flex:0"><button onclick="agregarMarca('${empId}','${f}')">Agregar</button></div></div>
+  <label>Motivo de la corrección (queda en auditoría)</label><input id="nMot" placeholder="Ej: olvidó marcar salida">
+  <div class="row mt"><button class="sec" onclick="closeModal();vMarcaciones()">Cerrar</button></div>`);
+}
+const motivo = () => document.getElementById('nMot')?.value.trim()||'sin motivo';
+function guardarMarca(id){
+  const m=db.marcaciones.find(x=>x.id===id); const ant=`${TIPOS[m.tipo]} ${m.hora}`;
+  m.tipo=document.getElementById('t_'+id).value; m.hora=document.getElementById('h_'+id).value; m.editado=true;
+  put('marcaciones',m);
+  audit('Corrección de marcación',`${empById(m.empId)?.nombre} ${m.fecha}: ${ant} → ${TIPOS[m.tipo]} ${m.hora} (${motivo()})`);
+  syncExtra(m.empId,m.fecha); toast('Marcación actualizada'); editarDia(m.empId,m.fecha);
+}
+function borrarMarca(id){
+  const m=db.marcaciones.find(x=>x.id===id); if(!confirm('¿Eliminar esta marcación?')) return;
+  db.marcaciones=db.marcaciones.filter(x=>x.id!==id); del('marcaciones',id);
+  audit('Eliminación de marcación',`${empById(m.empId)?.nombre} ${m.fecha}: ${TIPOS[m.tipo]} ${m.hora} (${motivo()})`);
+  syncExtra(m.empId,m.fecha); editarDia(m.empId,m.fecha);
+}
+function agregarMarca(empId,f){
+  const t=document.getElementById('nT').value,h=document.getElementById('nH').value; if(!h) return toast('Indica la hora');
+  const m={id:uid(),empId,fecha:f,tipo:t,hora:h,origen:'manual',editado:true,geo:null};
+  db.marcaciones.push(m); put('marcaciones',m);
+  audit('Marcación manual',`${empById(empId)?.nombre} ${f}: ${TIPOS[t]} ${h} (${motivo()})`);
+  syncExtra(empId,f); editarDia(empId,f);
+}
+
+/* ---------- Horas extra (flujo de aprobación) ---------- */
+let exEstado='pendiente';
+function vExtras(){
+  const esJefe=user.rol!=='empleado';
+  let lista=db.extras.filter(x=>esJefe||x.empId===user.id);
+  if(exEstado!=='todas') lista=lista.filter(x=>x.estado===exEstado);
+  lista.sort((a,b)=>b.fecha.localeCompare(a.fecha));
+  const badge={solicitada:'b-info',pendiente:'b-warn',aprobada:'b-ok',rechazada:'b-bad'};
+  C().innerHTML=`<h2>Horas extra</h2>
+  <div class="row card"><div class="tabs" style="flex:3">${['solicitada','pendiente','aprobada','rechazada','todas'].map(s=>`<button class="${exEstado===s?'':'sec'} sm" onclick="exEstado='${s}';vExtras()">${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div>
+  <div style="flex:0"><button onclick="formSolicitud()">+ Solicitar</button></div></div>
+  <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Empleado</th><th>Diurna</th><th>Nocturna</th><th>Dominical</th><th>Motivo</th><th>Estado</th><th></th></tr>
+  ${lista.map(x=>`<tr><td>${x.fecha}</td><td>${esc(empById(x.empId)?.nombre||'—')}</td><td>${fmtH(x.diurna)}</td><td>${fmtH(x.nocturna)}</td><td>${fmtH(x.dominical)}</td><td>${esc(x.motivo)}</td>
+  <td><span class="badge ${badge[x.estado]}">${x.estado}</span>${x.aprobadoPor?`<div class="muted" style="font-size:11px">${esc(x.aprobadoPor)}</div>`:''}</td>
+  <td class="right">${esJefe&&(x.estado==='pendiente'||x.estado==='solicitada')?`<button class="sm ok" onclick="decidirExtra('${x.id}','aprobada')">Aprobar</button> <button class="sm bad" onclick="decidirExtra('${x.id}','rechazada')">Rechazar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">No hay registros.</td></tr>'}
+  </table></div>
+  <p class="muted"><b>Solicitada:</b> pedida antes de trabajarla · <b>Pendiente:</b> calculada al marcar salida · Los recargos vigentes se ajustan en Configuración.</p>`;
+}
+function formSolicitud(){
+  const esJefe=user.rol!=='empleado';
+  openModal(`<h3>Solicitar horas extra</h3>
+  ${esJefe?`<label>Empleado</label><select id="sE">${db.empleados.filter(e=>e.activo!==false).map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}</select>`:''}
+  <div class="row"><div><label>Fecha</label><input type="date" id="sF" value="${hoy()}"></div><div><label>Horas</label><input type="number" id="sH" min="0.25" step="0.25" value="1"></div>
+  <div><label>Tipo</label><select id="sT"><option value="diurna">Diurna</option><option value="nocturna">Nocturna</option><option value="dominical">Dominical/festivo</option></select></div></div>
+  <label>Motivo</label><input id="sM" placeholder="Ej: entrega urgente de motos">
+  <div class="row mt"><button class="sec" onclick="closeModal()">Cancelar</button><button onclick="guardarSolicitud()">Enviar</button></div>`);
+}
+function guardarSolicitud(){
+  const empId=document.getElementById('sE')?.value||user.id, h=parseFloat(document.getElementById('sH').value), t=document.getElementById('sT').value;
+  if(!(h>0)) return toast('Horas inválidas');
+  const x={id:uid(),empId,fecha:document.getElementById('sF').value,auto:false,diurna:0,nocturna:0,dominical:0,estado:'solicitada',motivo:document.getElementById('sM').value||'—',aprobadoPor:'',creado:new Date().toISOString()};
+  x[t]=Math.round(h*60); db.extras.push(x); put('extras',x); audit('Solicitud de horas extra',`${empById(empId)?.nombre} ${x.fecha} ${h}h ${t}`);
+  closeModal(); exEstado='solicitada'; vExtras();
+}
+function decidirExtra(id,estado){
+  const x=db.extras.find(e=>e.id===id); x.estado=estado; x.aprobadoPor=user.nombre+' · '+hoy();
+  put('extras',{id:x.id,estado:x.estado,aprobadoPor:x.aprobadoPor});
+  audit(`Horas extra ${estado}`,`${empById(x.empId)?.nombre} ${x.fecha}`); vExtras();
+}
+
+/* ---------- Reportes (Excel / PDF) ---------- */
+let repTipo='resumen';
+function construirReporte(desde,hasta,empSel){
+  const emps=db.empleados.filter(e=>(empSel?e.id===empSel:e.activo!==false&&e.rol!=='admin'||marcasDe(e.id,hoy()).length));
+  const dias=rango(desde,hasta);
+  if(repTipo==='resumen'){
+    const headers=['Documento','Empleado','Cargo','Turno','Días trabajados','Horas trabajadas','Retrasos','Min. retraso','Ausencias','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Extras aprobadas (h)'];
+    const rows=emps.map(e=>{
+      let d=0,w=0,r=0,rm=0,aus=0,ed=0,en=0,dom=0;
+      dias.forEach(f=>{ const c=computeDay(e,f); if(c.worked!=null){d++;w+=c.worked;} if(c.esRetraso){r++;rm+=c.retraso;} if(!c.entrada&&c.sched&&f<hoy())aus++; ed+=c.extraD; en+=c.extraN; dom+=c.dominical; });
+      const apr=db.extras.filter(x=>x.empId===e.id&&x.estado==='aprobada'&&x.fecha>=desde&&x.fecha<=hasta).reduce((s,x)=>s+x.diurna+x.nocturna+x.dominical,0);
+      return [e.documento,e.nombre,e.cargo,e.turno,d,horas(w),r,rm,aus,horas(ed),horas(en),horas(dom),horas(apr)];
+    });
+    return {titulo:`Resumen de asistencia ${desde} a ${hasta}`,headers,rows};
+  }
+  const headers=['Fecha','Día','Documento','Empleado','Programado','Ingreso','Salida','Almuerzo (min)','Descanso (min)','Horas trabajadas','Retraso (min)','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Alertas'];
+  const rows=[];
+  dias.forEach(f=>emps.forEach(e=>{ const c=computeDay(e,f); if(!c.ms.length&&!c.sched) return;
+    rows.push([f,DIAS[dow(f)],e.documento,e.nombre,c.sched?c.sched.ini+'-'+c.sched.fin:'',c.entrada||'',c.salida||'',c.alm,c.des,c.worked!=null?horas(c.worked):'',c.esRetraso?c.retraso:0,horas(c.extraD),horas(c.extraN),horas(c.dominical),c.alertas.join('; ')]); }));
+  return {titulo:`Detalle diario ${desde} a ${hasta}`,headers,rows};
+}
+function vReportes(){
+  const g=id=>document.getElementById(id)?.value;
+  const desde=g('rD')||addDays(hoy(),-6), hasta=g('rH')||hoy(), emp=g('rE')||'';
+  const R=construirReporte(desde,hasta,emp);
+  C().innerHTML=`<h2>Reportes</h2>
+  <div class="row card">
+    <div><label>Tipo</label><select id="rT" onchange="repTipo=this.value;vReportes()"><option value="resumen" ${repTipo==='resumen'?'selected':''}>Resumen por empleado</option><option value="detalle" ${repTipo==='detalle'?'selected':''}>Detalle diario</option></select></div>
+    <div><label>Desde</label><input type="date" id="rD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="rH" value="${hasta}"></div>
+    <div><label>Empleado</label><select id="rE"><option value="">Todos</option>${db.empleados.map(e=>`<option value="${e.id}" ${e.id===emp?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select></div>
+    <div style="flex:0"><button onclick="vReportes()">Generar</button></div>
+  </div>
+  <div class="row mt" style="justify-content:flex-start"><button class="sec" style="flex:0" onclick="periodo(0)">Hoy</button><button class="sec" style="flex:0" onclick="periodo(6)">Semana</button><button class="sec" style="flex:0" onclick="periodo('mes')">Mes actual</button>
+  <span style="flex:1"></span><button class="ok" style="flex:0" onclick="exportar('xlsx')">⬇ Excel</button><button class="bad" style="flex:0" onclick="exportar('pdf')">⬇ PDF</button></div>
+  <div class="tablewrap mt"><table><tr>${R.headers.map(h=>`<th>${h}</th>`).join('')}</tr>${R.rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function periodo(p){
+  const h=hoy(); document.getElementById('rH').value=h;
+  document.getElementById('rD').value = p==='mes' ? h.slice(0,8)+'01' : addDays(h,-p); vReportes();
+}
+function exportar(tipo){
+  const R=construirReporte(document.getElementById('rD').value,document.getElementById('rH').value,document.getElementById('rE').value);
+  const nombre=R.titulo.replace(/\s+/g,'_');
+  if(tipo==='xlsx'){
+    const ws=XLSX.utils.aoa_to_sheet([R.headers,...R.rows]); const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,'Reporte'); XLSX.writeFile(wb,nombre+'.xlsx');
+  } else {
+    const {jsPDF}=window.jspdf; const doc=new jsPDF({orientation:'landscape'});
+    doc.setFontSize(13); doc.text('Control Tiempos Taller · '+R.titulo,14,14);
+    doc.setFontSize(8); doc.text('Generado: '+new Date().toLocaleString('es-CO')+' por '+user.nombre,14,19);
+    doc.autoTable({head:[R.headers],body:R.rows,startY:23,styles:{fontSize:7},headStyles:{fillColor:[11,58,140]}});
+    doc.save(nombre+'.pdf');
+  }
+  audit('Exportación de reporte',`${R.titulo} (${tipo})`);
+}
+
+/* ---------- Auditoría ---------- */
+function vAuditoria(){
+  C().innerHTML=`<h2>Auditoría</h2><div class="row"><div class="muted">Últimos ${Math.min(500,db.auditoria.length)} de ${db.auditoria.length} eventos</div><div style="flex:0"><button class="ok" onclick="expAudit()">⬇ Excel</button></div></div>
+  <div class="tablewrap mt"><table><tr><th>Fecha y hora</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr>
+  ${db.auditoria.slice(0,500).map(a=>`<tr><td>${new Date(a.ts).toLocaleString('es-CO')}</td><td>${esc(a.usuario)}</td><td>${esc(a.accion)}</td><td style="white-space:normal">${esc(a.detalle)}</td></tr>`).join('')}</table></div>`;
+}
+function expAudit(){
+  const ws=XLSX.utils.aoa_to_sheet([['Fecha','Usuario','Acción','Detalle'],...db.auditoria.map(a=>[new Date(a.ts).toLocaleString('es-CO'),a.usuario,a.accion,a.detalle])]);
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Auditoría'); XLSX.writeFile(wb,'auditoria_control_tiempos_taller.xlsx');
+}
+
+/* ---------- Configuración + respaldo ---------- */
+function vConfig(){
+  const c=cfg(); const T=c.turnos;
+  C().innerHTML=`<h2>Configuración</h2>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+  <div class="card"><h3>Turnos (lunes a viernes)</h3>
+    ${Object.entries(T).map(([k,t])=>`<div class="row"><div><label>${t.nombre} · inicio</label><input type="time" id="ti_${k}" value="${t.ini}"></div><div><label>fin</label><input type="time" id="tf_${k}" value="${t.fin}"></div></div>`).join('')}
+    <div class="row"><div><label>Sábado · inicio</label><input type="time" id="sabI" value="${c.sabado.ini}"></div><div><label>fin</label><input type="time" id="sabF" value="${c.sabado.fin}"></div></div>
+    <div class="row"><div><label>Almuerzo L-V (min)</label><input type="number" id="cAlm" value="${c.almuerzoMin}"></div><div><label>Descanso L-V (min)</label><input type="number" id="cDes" value="${c.descansoMin}"></div><div><label>Descanso sábado (min)</label><input type="number" id="cDesS" value="${c.descansoSabMin}"></div></div>
+  </div>
+  <div class="card"><h3>Reglas y recargos</h3>
+    <div class="row"><div><label>Tolerancia retraso (min)</label><input type="number" id="cTol" value="${c.toleranciaMin}"></div><div><label>Mínimo para contar extra (min)</label><input type="number" id="cMin" value="${c.minExtra}"></div></div>
+    <div class="row"><div><label>Inicio jornada nocturna</label><input type="time" id="cNI" value="${c.nocheIni}"></div><div><label>Fin jornada nocturna</label><input type="time" id="cNF" value="${c.nocheFin}"></div></div>
+    <div class="row"><div><label>Extra diurna %</label><input type="number" id="rED" value="${c.recargos.extraDiurna}"></div><div><label>Extra nocturna %</label><input type="number" id="rEN" value="${c.recargos.extraNocturna}"></div></div>
+    <div class="row"><div><label>Recargo nocturno %</label><input type="number" id="rN" value="${c.recargos.nocturno}"></div><div><label>Recargo dominical/festivo %</label><input type="number" id="rD" value="${c.recargos.dominical}"></div></div>
+    <label><input type="checkbox" id="cGeo" style="width:auto" ${c.geo?'checked':''}> Guardar ubicación GPS al marcar (opcional)</label>
+  </div>
+  <div class="card"><h3>Festivos y cargos</h3>
+    <label>Festivos (uno por línea, AAAA-MM-DD)</label><textarea id="cFes" rows="6">${c.festivos.join('\n')}</textarea>
+    <label>Cargos (uno por línea)</label><textarea id="cCar" rows="6">${c.cargos.join('\n')}</textarea>
+  </div>
+  <div class="card"><h3>Datos y respaldo</h3>
+    <p class="muted">${API_URL?'Los datos se guardan en tu hoja de Google Sheets (pestañas Empleados, Marcaciones, Extras, Auditoria y Config). Ese es tu respaldo principal; el archivo JSON es una copia extra.':'Modo local: los datos viven solo en este navegador. Configura API_URL para guardarlos en Google Sheets. Mientras tanto, descarga un respaldo con frecuencia.'}</p>
+    <div class="row"><button onclick="respaldo()">⬇ Descargar respaldo</button><button class="sec" onclick="document.getElementById('rf').click()">⬆ Restaurar respaldo</button><input type="file" id="rf" accept=".json" style="display:none" onchange="restaurar(this.files[0])"></div>
+    <p class="muted">Último respaldo descargado: ${localStorage.getItem('ct_lastBackup')||'nunca'}</p>
+    ${API_URL?'':'<button class="bad mt" onclick="reiniciar()">Borrar todos los datos</button>'}
+  </div></div>
+  <button class="mt" onclick="guardarConfig()">Guardar configuración</button>`;
+}
+function guardarConfig(){
+  const v=id=>document.getElementById(id).value, n=id=>Number(v(id));
+  const c=cfg();
+  Object.keys(c.turnos).forEach(k=>{ c.turnos[k].ini=v('ti_'+k); c.turnos[k].fin=v('tf_'+k); });
+  c.sabado={ini:v('sabI'),fin:v('sabF')}; c.almuerzoMin=n('cAlm'); c.descansoMin=n('cDes'); c.descansoSabMin=n('cDesS');
+  c.toleranciaMin=n('cTol'); c.minExtra=n('cMin'); c.nocheIni=v('cNI'); c.nocheFin=v('cNF');
+  c.recargos={extraDiurna:n('rED'),extraNocturna:n('rEN'),nocturno:n('rN'),dominical:n('rD')};
+  c.festivos=v('cFes').split(/\s+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+  c.cargos=v('cCar').split('\n').map(x=>x.trim()).filter(Boolean);
+  c.geo=document.getElementById('cGeo').checked;
+  putConfig(); audit('Cambio de configuración','Turnos/reglas/recargos'); toast('Configuración guardada'); vConfig();
+}
+function respaldo(){
+  const copia={...db, empleados:db.empleados.map(e=>{ const o={...e}; delete o.password; return o; })};
+  const b=new Blob([JSON.stringify(copia,null,1)],{type:'application/json'}); const a=document.createElement('a');
+  a.href=URL.createObjectURL(b); a.download=`respaldo_control_tiempos_taller_${hoy()}.json`; a.click();
+  localStorage.setItem('ct_lastBackup',new Date().toLocaleString('es-CO')); audit('Respaldo descargado',''); vConfig();
+}
+// Restaurar: en modo Sheets se FUSIONA (agrega o actualiza registros), nunca borra lo que ya está en la hoja
+function restaurar(file){
+  if(!file) return; const r=new FileReader();
+  r.onload=e=>{ try{ const d=JSON.parse(e.target.result); if(!d.empleados) throw 0;
+    if(API_URL){
+      if(!confirm('Se agregarán o actualizarán en la hoja los registros del respaldo (no se borra nada). ¿Continuar?')) return;
+      ['empleados','marcaciones','extras'].forEach(col=>{ const regs=d[col]||[];
+        regs.forEach(rg=>{ const x=db[col].find(o=>o.id===rg.id); if(x) Object.assign(x,rg); else db[col].push(rg); });
+        for(let i=0;i<regs.length;i+=200) put(col,regs.slice(i,i+200)); });
+      if(d.config){ db.config={...defaultDB().config,...d.config}; putConfig(); }
+    } else {
+      if(!confirm('Esto reemplaza TODOS los datos actuales por los del respaldo. ¿Continuar?')) return;
+      db=d; db.config={...defaultDB().config,...d.config}; save();
+    }
+    audit('Respaldo restaurado',file.name); toast('Respaldo restaurado'); renderApp();
+  }catch(x){ toast('Archivo de respaldo no válido'); } };
+  r.readAsText(file);
+}
+function reiniciar(){
+  if(prompt('Escribe BORRAR para eliminar todos los datos de este navegador')!=='BORRAR') return;
+  localStorage.removeItem(DB_KEY); db=defaultDB(); save(); logout();
+}
+
+/* ---------- Respaldo automático local (1 copia diaria) ---------- */
+function autoBackup(){
+  const k='ct_auto_'+hoy();
+  if(!localStorage.getItem(k)){
+    Object.keys(localStorage).filter(x=>x.startsWith('ct_auto_')).forEach(x=>localStorage.removeItem(x));
+    try{ localStorage.setItem(k,JSON.stringify(db)); }catch(e){}
+  }
+}
+
+/* ---------- Arranque ---------- */
+if(localStorage.getItem('ct_theme')==='dark') document.body.classList.add('dark');
+document.getElementById('modal').addEventListener('click',e=>{ if(e.target.id==='modal') closeModal(); });
+autoBackup();
+// Reintenta enviar pendientes y refresca datos de la hoja (para ver marcaciones de otros equipos)
+setInterval(flush, 20000);
+setInterval(async()=>{
+  if(!API_URL||!user||cola.length||document.getElementById('modal').style.display==='flex') return;
+  if(['dashboard','marcaciones','extras','marcar'].includes(view) && await cargar()) renderApp();
+}, 60000);
+(async()=>{
+  const sid=sessionStorage.getItem('ct_user');
+  if(API_URL){ document.getElementById('app').innerHTML='<div id="login"><div class="card" style="text-align:center">Cargando datos de la hoja…</div></div>';
+    const ok=await cargar(); if(!ok) toast('No se pudo conectar con la hoja: se muestran los últimos datos guardados en este equipo'); flush(); }
+  if(sid&&empById(sid)){ user=empById(sid); view=user.rol==='empleado'?'marcar':'dashboard'; renderApp(); } else renderLogin();
+})();
+</script>
+</body>
+</html>
