@@ -85,7 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
-const VERSION = '2026-12-16 a';
+const VERSION = '2026-12-16 b';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -828,6 +828,8 @@ function liquidar(){
   try{ descargarLiquidacion(L.id); }catch(e){ console.error(e); toast('Liquidación guardada. Descarga el Excel desde el historial.'); }
 }
 
+// Abre Reportes con el reporte de horas liquidadas de una fecha de liquidación
+function verReporteLiq(f){ repTipo='liq_resumen'; go('reportes'); document.getElementById('rD').value=f; document.getElementById('rH').value=f; vReportes(); }
 let exEstado='pendiente';
 function vExtras(){
   charts.forEach(c=>c.destroy()); charts=[];
@@ -873,7 +875,7 @@ function vExtras(){
     <div class="card"><h3>Indicador · horas extra por mes</h3><canvas id="chx1" height="200"></canvas></div>
     <div class="card"><h3>Historial de liquidaciones</h3>
       <div class="tablewrap" style="max-height:240px"><table><tr><th>Fecha</th><th>Horas del</th><th>al</th><th>Empleados</th><th>Total</th><th>Liquidó</th><th></th></tr>
-      ${liqs.map(L=>`<tr><td>${L.fecha}</td><td>${L.desde}</td><td>${L.hasta}</td><td>${L.emps.length}</td><td>${fmtH(L.total)}</td><td>${esc(L.por)}</td><td><button class="sm sec" onclick="descargarLiquidacion('${L.id}')">⬇ Excel</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted">Aún no hay liquidaciones.</td></tr>'}
+      ${liqs.map(L=>`<tr><td>${L.fecha}</td><td>${L.desde}</td><td>${L.hasta}</td><td>${L.emps.length}</td><td>${fmtH(L.total)}</td><td>${esc(L.por)}</td><td><button class="sm sec" onclick="verReporteLiq('${L.fecha}')">📑 Reporte</button> <button class="sm sec" onclick="descargarLiquidacion('${L.id}')">⬇ Excel</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted">Aún no hay liquidaciones.</td></tr>'}
       </table></div></div>
   </div>
 
@@ -923,6 +925,27 @@ let repTipo='resumen';
 function construirReporte(desde,hasta,empSel){
   const emps=db.empleados.filter(e=>(empSel?e.id===empSel:e.activo!==false&&e.rol!=='admin'||marcasDe(e.id,hoy()).length));
   const dias=rango(desde,hasta);
+  if(repTipo==='liq_detalle' || repTipo==='liq_resumen'){
+    // Fecha de liquidación guardada en aprobadoPor ("… · Liquidada AAAA-MM-DD")
+    const fLiq=x=>(String(x.aprobadoPor||'').match(/Liquidada (\d{4}-\d{2}-\d{2})/)||[])[1]||'';
+    const regs=db.extras.filter(x=>x.estado==='liquidada'&&(!empSel||x.empId===empSel))
+      .map(x=>({...x,fl:fLiq(x)})).filter(x=>x.fl>=desde&&x.fl<=hasta)
+      .sort((a,b)=>b.fl.localeCompare(a.fl)||String(empById(a.empId)?.nombre).localeCompare(String(empById(b.empId)?.nombre))||a.fecha.localeCompare(b.fecha));
+    const fila=(e,d,n,dom)=>[horas(d),horas(n),horas(dom),horas(d+n+dom),equivalentes(d,n,dom)];
+    let headers, rows;
+    if(repTipo==='liq_detalle'){
+      headers=['Fecha liquidación','Fecha de la extra','Día','Documento','Empleado','Origen','Extra diurna (h)','Extra nocturna (h)','Dominical/festivo (h)','Total (h)','Horas equivalentes'];
+      rows=regs.map(x=>{ const e=empById(x.empId)||{}; return [x.fl,x.fecha,DIAS[dow(x.fecha)],e.documento||'',e.nombre||'(eliminado)',x.auto?'Automática':'Solicitada',...fila(e,+x.diurna||0,+x.nocturna||0,+x.dominical||0)]; });
+    } else {
+      headers=['Fecha liquidación','Documento','Empleado','Cargo','Registros','Horas del','al','Extra diurna (h)','Extra nocturna (h)','Dominical/festivo (h)','Total (h)','Horas equivalentes'];
+      const g={}; regs.forEach(x=>{ const k=x.fl+'|'+x.empId; const a=g[k]||(g[k]={fl:x.fl,empId:x.empId,n:0,d:0,nn:0,dom:0,desde:x.fecha,hasta:x.fecha});
+        a.n++; a.d+=+x.diurna||0; a.nn+=+x.nocturna||0; a.dom+=+x.dominical||0; if(x.fecha<a.desde)a.desde=x.fecha; if(x.fecha>a.hasta)a.hasta=x.fecha; });
+      rows=Object.values(g).map(a=>{ const e=empById(a.empId)||{}; return [a.fl,e.documento||'',e.nombre||'(eliminado)',e.cargo||'',a.n,a.desde,a.hasta,...fila(e,a.d,a.nn,a.dom)]; });
+    }
+    if(rows.length){ const c=headers.length, t=rows.reduce((s,r)=>s.map((v,i)=>i>=c-5?Math.round((v+r[i])*100)/100:v),Array(c).fill(0));
+      rows.push(['TOTAL',...Array(c-6).fill(''),...t.slice(c-5)]); }
+    return {titulo:`Horas extra liquidadas ${repTipo==='liq_detalle'?'(detalle)':'(resumen)'} ${desde} a ${hasta}`,headers,rows};
+  }
   if(repTipo==='resumen'){
     const headers=['Documento','Empleado','Cargo','Turno','Días trabajados','Horas trabajadas','Llegadas antes','Min. antes del turno','Llegadas tarde','Min. tarde','Salidas antes','Min. salida antes','Ausencias','Extra diurna (h)','Extra nocturna (h)','Dominical (h)','Extras aprobadas (h)'];
     const rows=emps.map(e=>{
@@ -945,8 +968,8 @@ function vReportes(){
   const R=construirReporte(desde,hasta,emp);
   C().innerHTML=`<h2>Reportes</h2>
   <div class="row card">
-    <div><label>Tipo</label><select id="rT" onchange="repTipo=this.value;vReportes()"><option value="resumen" ${repTipo==='resumen'?'selected':''}>Resumen por empleado</option><option value="detalle" ${repTipo==='detalle'?'selected':''}>Detalle diario</option></select></div>
-    <div><label>Desde</label><input type="date" id="rD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="rH" value="${hasta}"></div>
+    <div><label>Tipo</label><select id="rT" onchange="repTipo=this.value;vReportes()"><option value="resumen" ${repTipo==='resumen'?'selected':''}>Resumen por empleado</option><option value="detalle" ${repTipo==='detalle'?'selected':''}>Detalle diario</option><option value="liq_resumen" ${repTipo==='liq_resumen'?'selected':''}>Horas liquidadas · resumen por empleado</option><option value="liq_detalle" ${repTipo==='liq_detalle'?'selected':''}>Horas liquidadas · detalle por día</option></select></div>
+    <div><label>Desde${repTipo.startsWith('liq')?' (fecha de liquidación)':''}</label><input type="date" id="rD" value="${desde}"></div><div><label>Hasta${repTipo.startsWith('liq')?' (fecha de liquidación)':''}</label><input type="date" id="rH" value="${hasta}"></div>
     <div><label>Empleado</label><select id="rE"><option value="">Todos</option>${db.empleados.map(e=>`<option value="${e.id}" ${e.id===emp?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select></div>
     <div style="flex:0"><button onclick="vReportes()">Generar</button></div>
   </div>
