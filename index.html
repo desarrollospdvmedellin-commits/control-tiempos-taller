@@ -85,7 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
-const VERSION = '2026-12-14 f';
+const VERSION = '2026-12-16 a';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -128,7 +128,8 @@ function defaultDB(){
       toleranciaMin:5, minExtra:15, anticipadaExtra:false,
       nocheIni:'19:00', nocheFin:'06:00',
       recargos:{extraDiurna:25, extraNocturna:75, nocturno:35, dominical:90},
-      festivos:[], cargos:CARGOS_BASE.slice(), geo:false
+      festivos:[], cargos:CARGOS_BASE.slice(), geo:false,
+      liquidaciones:[]   // historial de liquidaciones de horas extra (resumen por empleado)
     }
   };
 }
@@ -376,6 +377,7 @@ function syncExtra(empId,f){
   const emp=empById(empId); if(!emp) return;
   const c=computeDay(emp,f); const tot=c.extraD+c.extraN+c.dominical;
   const i=db.extras.findIndex(x=>x.empId===empId&&x.fecha===f&&x.auto);
+  if(i>=0 && db.extras[i].estado==='liquidada') return;   // ya se pagó: no se modifica
   if(tot>0){
     if(i>=0){ Object.assign(db.extras[i],{diurna:c.extraD,nocturna:c.extraN,dominical:c.dominical}); put('extras',db.extras[i]); }
     else{ const x={id:uid(),empId,fecha:f,auto:true,diurna:c.extraD,nocturna:c.extraN,dominical:c.dominical,estado:'pendiente',motivo:'Calculado automáticamente',aprobadoPor:'',creado:new Date().toISOString()};
@@ -403,9 +405,9 @@ async function registrarMarca(emp,tipo){
 }
 
 /* =====================================================================
-   PANTALLA DE INICIO: login + marcación rápida (kiosco)
+   PANTALLA DE INICIO: todos ingresan con documento y contraseña.
+   Según el perfil: Administrador → Dashboard; los demás → Marcar.
    ===================================================================== */
-let loginTab='login';
 function renderLogin(){
   document.getElementById('app').innerHTML=`
   <div id="login"><div class="card">
@@ -413,14 +415,10 @@ function renderLogin(){
       <div style="font-size:24px;font-weight:800;color:var(--brand)">Control Tiempos Taller</div>
       <div class="muted">Control de asistencia · Centro de Servicio</div>
     </div>
-    <div class="tabs">
-      <button class="${loginTab==='login'?'':'sec'}" onclick="loginTab='login';renderLogin()">Iniciar sesión</button>
-      <button class="${loginTab==='kiosco'?'':'sec'}" onclick="loginTab='kiosco';renderLogin()">Marcación rápida</button>
-    </div>
-    <label>Documento</label><input id="lDoc" autocomplete="username">
+    <label>Documento</label><input id="lDoc" autocomplete="username" onkeydown="if(event.key==='Enter')document.getElementById('lPass').focus()">
     <label>Contraseña</label><input id="lPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
-    <button class="mt" id="lBtn" style="width:100%" onclick="doLogin()">${loginTab==='login'?'Ingresar':'Continuar a marcar'}</button>
-    <div id="kioscoPanel"></div>
+    <button class="mt" id="lBtn" style="width:100%" onclick="doLogin()">Ingresar</button>
+    <div class="muted mt" style="font-size:12px;text-align:center">Contraseña inicial: últimos 4 dígitos de tu cédula</div>
     <div class="muted mt" style="font-size:12px;text-align:center">
       <a href="#" onclick="toggleTheme();return false" style="color:var(--muted)">Tema claro/oscuro</a> · v${VERSION}</div>
   </div></div>`;
@@ -472,36 +470,19 @@ async function doLogin(){
     if(!r.ok){ btn.disabled=false; btn.textContent='Ingresar'; return diagnostico(r); }
   }
   if(r.ok) await cargar();
-  btn.disabled=false; btn.textContent=loginTab==='login'?'Ingresar':'Continuar a marcar';
+  btn.disabled=false; btn.textContent='Ingresar';
   if(!r.ok) return toast(r.error);
   let e=empById(r.empleado.id);
   if(!e){ e={...r.empleado, activo:r.empleado.activo!=='false'&&r.empleado.activo!==false}; db.empleados.push(e); }
-  if(loginTab==='kiosco'){ renderKiosco(e); if(necesitaTurno(e)) pedirTurno(e,()=>renderKiosco(e)); return; }
   user=e; sessionStorage.setItem('ct_user',e.id); audit('Inicio de sesión',e.nombre);
   view = e.rol==='admin'?'dashboard':'marcar'; renderApp();
   if(e.rol!=='admin' && necesitaTurno(e)) pedirTurno(e,()=>renderApp());
-}
-function renderKiosco(emp){
-  const acc=accionesPermitidas(emp);
-  document.getElementById('kioscoPanel').innerHTML=`
-    <div class="mt card" style="text-align:center">
-      <div style="font-weight:700">${esc(emp.nombre)}</div>
-      <div class="muted">${esc(emp.cargo)} · Estado: ${badgeEstado(estadoActual(emp))}</div>
-      ${lineaTurno(emp,"pedirTurno(empById('"+emp.id+"'),()=>renderKiosco(empById('"+emp.id+"')))")}
-      <div class="marcbtns">${botonesMarcacion(emp,"kioscoMarcar.bind(null,'"+emp.id+"')")}</div>${acc.length?'':'<div class="muted mt">Jornada cerrada por hoy.</div>'}
-    </div>`;
 }
 function lineaTurno(emp,cambiar){
   const f=hoy(), s=getSched(emp,f);
   if(!s) return `<div class="mt"><span class="badge b-warn">${nombreFestivo(f)?'Festivo: '+esc(nombreFestivo(f)):'Domingo'} · recargo dominical/festivo</span></div>`;
   const puede=necesitaTurno(emp);
   return `<div class="mt">Turno de hoy: <b>${esc(s.label)}</b> (${s.ini} – ${s.fin}) ${puede?`<a href="#" onclick="${cambiar};return false">Cambiar</a>`:''}</div>`;
-}
-async function kioscoMarcar(id,t){
-  const emp=empById(id);
-  if(t==='entrada' && necesitaTurno(emp) && !turnoElegido[id]) return pedirTurno(emp,()=>kioscoMarcar(id,t));
-  if(!(await registrarMarca(emp,t))) return;
-  setTimeout(()=>{ loginTab='kiosco'; renderLogin(); },1200);
 }
 
 /* =====================================================================
@@ -576,6 +557,7 @@ function vDashboard(){
     extra+=c.extraD+c.extraN+c.dominical;
     if(c.entrada){ const fin=c.salida?toMin(c.salida):(esHoy?toMin(hhmm(new Date())):toMin(c.entrada)); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
   const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada').length;
+  const porLiq=totalAcumulado();
   const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
   const minFecha=addDays(hoy(),-DIAS_CARGA);
   C().innerHTML=`
@@ -594,6 +576,7 @@ function vDashboard(){
       : k(asist,'Asistieron','var(--ok)')+k(cnt['Ausente'],'Ausentes')+k(cnt['Sin salida'],'Sin marcar salida','var(--warn)')+k(cnt['Con horas extra'],'Con horas extra','var(--bad)')+k(salAnt,'Salieron antes','var(--warn)')}
     ${k(retr,'Llegadas tarde','var(--bad)')}${k(antes,'Llegadas antes del turno','var(--ok)')}
     ${k(fmtH(trab),'Horas trabajadas')}${esHoy?k(pend,'Extras por aprobar','var(--warn)'):k(fmtH(extra),'Horas extra del día','var(--bad)')}
+    ${k(fmtH(porLiq),'Extras acumuladas por liquidar','var(--brand)')}
   </div>
   <div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
     <div class="card"><h3>Estado del personal</h3><canvas id="ch1" height="220"></canvas></div>
@@ -644,7 +627,12 @@ function vMisRegistros(){
   const emp=empById(user.id);
   const desde=document.getElementById('mrD')?.value||addDays(hoy(),-14), hasta=document.getElementById('mrH')?.value||hoy();
   const filas=rango(desde,hasta).reverse().map(f=>({f,c:computeDay(emp,f)})).filter(x=>x.c.ms.length||x.c.sched);
+  const a=acumulado()[emp.id], pendMias=db.extras.filter(x=>x.empId===emp.id&&(x.estado==='pendiente'||x.estado==='solicitada')).reduce((s,x)=>s+minExtra(x),0);
   C().innerHTML=`<h2>Mis registros</h2>
+  <div class="grid" style="margin-bottom:12px">
+    <div class="card kpi"><div class="v" style="color:var(--brand)">${fmtH(a?a.tot:0)}</div><div class="l">Mis horas extra aprobadas por liquidar</div></div>
+    <div class="card kpi"><div class="v" style="color:var(--warn)">${fmtH(pendMias)}</div><div class="l">Mis horas extra pendientes de aprobación</div></div>
+  </div>
   <div class="row card"><div><label>Desde</label><input type="date" id="mrD" value="${desde}"></div><div><label>Hasta</label><input type="date" id="mrH" value="${hasta}"></div><div style="flex:0"><button onclick="vMisRegistros()">Filtrar</button></div></div>
   <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Programado</th><th>Ingreso</th><th>Ingreso vs turno</th><th>Salida</th><th>Salida vs turno</th><th>Almuerzo</th><th>Descanso</th><th>Trabajadas</th><th>Extra</th><th>Alertas</th></tr>
   ${filas.map(({f,c})=>`<tr><td>${DIAS[dow(f)].slice(0,3)} ${f}${nombreFestivo(f)?' <span class="badge b-warn">Festivo</span>':''}</td><td>${c.sched?esc(c.sched.label)+' '+c.sched.ini+'–'+c.sched.fin:'—'}</td><td>${c.entrada||'—'}</td><td>${badgeIngreso(c)}</td><td>${c.salida||'—'}</td><td>${badgeSalida(c)}</td><td>${fmtH(c.alm)}</td><td>${fmtH(c.des)}</td><td>${fmtH(c.worked)}</td><td>${fmtH(c.extraD+c.extraN+c.dominical)}</td><td>${c.alertas.map(a=>`<span class="badge b-bad">${a}</span>`).join(' ')}</td></tr>`).join('')}
@@ -781,22 +769,132 @@ function agregarMarca(empId,f){
 }
 
 /* ---------- Horas extra (flujo de aprobación) ---------- */
+/* ---------- Acumulador de horas extra y liquidación ----------
+   El acumulador suma las horas extra APROBADAS que aún no se han pagado.
+   Al pulsar "Liquidar todas las horas" esas horas pasan a estado "liquidada"
+   (quedan en el historial como indicador) y el acumulador vuelve a cero. */
+const minExtra = x => (+x.diurna||0)+(+x.nocturna||0)+(+x.dominical||0);
+function acumulado(){
+  const m={};
+  db.extras.filter(x=>x.estado==='aprobada').forEach(x=>{
+    const a=m[x.empId]||(m[x.empId]={d:0,n:0,dom:0,tot:0,regs:0,desde:x.fecha,hasta:x.fecha});
+    a.d+=+x.diurna||0; a.n+=+x.nocturna||0; a.dom+=+x.dominical||0; a.tot=a.d+a.n+a.dom; a.regs++;
+    if(x.fecha<a.desde) a.desde=x.fecha; if(x.fecha>a.hasta) a.hasta=x.fecha;
+  });
+  return m;
+}
+const totalAcumulado = () => Object.values(acumulado()).reduce((s,a)=>s+a.tot,0);
+// Horas equivalentes a pagar según los recargos configurados (hora ordinaria × (1 + recargo))
+function equivalentes(d,n,dom){ const r=cfg().recargos; return horas(d*(1+r.extraDiurna/100)+n*(1+r.extraNocturna/100)+dom*(1+r.dominical/100)); }
+function filasLiquidacion(emps){
+  return emps.map(([id,d,n,dom])=>{ const e=empById(id)||{};
+    return [e.documento||'',e.nombre||'(empleado eliminado)',e.cargo||'',horas(d),horas(n),horas(dom),horas(d+n+dom),equivalentes(d,n,dom)]; });
+}
+const HEAD_LIQ=['Documento','Empleado','Cargo','Extra diurna (h)','Extra nocturna (h)','Dominical/festivo (h)','Total horas','Horas equivalentes a pagar'];
+function descargarLiquidacion(id){
+  const L=(cfg().liquidaciones||[]).find(x=>x.id===id); if(!L) return toast('No se encontró la liquidación');
+  const r=cfg().recargos, filas=filasLiquidacion(L.emps);
+  const tot=filas.reduce((s,f)=>[0,0,0,s[3]+f[3],s[4]+f[4],s[5]+f[5],s[6]+f[6],s[7]+f[7]],[0,0,0,0,0,0,0,0]).map(v=>Math.round(v*100)/100);
+  const aoa=[[`Liquidación de horas extra · ${L.fecha}`],[`Periodo de las horas: ${L.desde} a ${L.hasta} · Liquidó: ${L.por}`],
+    [`Recargos usados: extra diurna ${r.extraDiurna}% · extra nocturna ${r.extraNocturna}% · dominical/festivo ${r.dominical}%`],[],
+    HEAD_LIQ,...filas,['','TOTAL','',tot[3],tot[4],tot[5],tot[6],tot[7]]];
+  const ws=XLSX.utils.aoa_to_sheet(aoa), wb=XLSX.utils.book_new();
+  ws['!cols']=[{wch:14},{wch:34},{wch:18},{wch:14},{wch:16},{wch:18},{wch:12},{wch:22}];
+  XLSX.utils.book_append_sheet(wb,ws,'Liquidación'); XLSX.writeFile(wb,`liquidacion_horas_extra_${L.fecha}.xlsx`);
+}
+function confirmarLiquidacion(){
+  const ac=acumulado(), ids=Object.keys(ac).filter(k=>ac[k].tot>0);
+  if(!ids.length) return toast('No hay horas extra aprobadas por liquidar');
+  const tot=ids.reduce((s,k)=>s+ac[k].tot,0);
+  const pend=db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada');
+  openModal(`<h3>Liquidar todas las horas extra</h3>
+    <p>Se liquidarán <b>${fmtH(tot)}</b> de <b>${ids.length}</b> empleado(s). El acumulador volverá a cero y estas horas quedarán en el historial como <b>liquidadas</b>.</p>
+    ${pend.length?`<p><span class="badge b-warn">Atención</span> Hay <b>${pend.length}</b> registro(s) pendientes o solicitados (${fmtH(pend.reduce((s,x)=>s+minExtra(x),0))}). <b>No se incluyen</b>: apruébalos antes si deben pagarse en esta quincena.</p>`:''}
+    <p class="muted">Se descargará automáticamente el Excel de la liquidación.</p>
+    <div class="row mt"><button class="sec" onclick="closeModal()">Cancelar</button><button class="ok" onclick="liquidar()">Sí, liquidar</button></div>`);
+}
+function liquidar(){
+  const ac=acumulado(), ids=Object.keys(ac).filter(k=>ac[k].tot>0); if(!ids.length) return closeModal();
+  const regs=db.extras.filter(x=>x.estado==='aprobada'), f=hoy();
+  const L={id:'LQ'+Date.now().toString(36), fecha:f, ts:new Date().toISOString(), por:user.nombre,
+    desde:regs.reduce((m,x)=>x.fecha<m?x.fecha:m,f), hasta:regs.reduce((m,x)=>x.fecha>m?x.fecha:m,'0000'),
+    total:ids.reduce((s,k)=>s+ac[k].tot,0), emps:ids.map(k=>[k,ac[k].d,ac[k].n,ac[k].dom])};
+  const cambios=regs.map(x=>{ x.estado='liquidada'; x.aprobadoPor=(x.aprobadoPor?x.aprobadoPor+' · ':'')+'Liquidada '+f; return {id:x.id,estado:x.estado,aprobadoPor:x.aprobadoPor}; });
+  for(let i=0;i<cambios.length;i+=100) put('extras',cambios.slice(i,i+100));
+  cfg().liquidaciones=[L,...(cfg().liquidaciones||[])].slice(0,48);   // se conservan las últimas 48 (2 años de quincenas)
+  putConfig();
+  audit('Liquidación de horas extra',`${fmtH(L.total)} · ${ids.length} empleados · ${regs.length} registros · horas del ${L.desde} al ${L.hasta}`);
+  closeModal(); vExtras(); toast('Horas liquidadas. El acumulador inició en cero.');
+  try{ descargarLiquidacion(L.id); }catch(e){ console.error(e); toast('Liquidación guardada. Descarga el Excel desde el historial.'); }
+}
+
 let exEstado='pendiente';
 function vExtras(){
+  charts.forEach(c=>c.destroy()); charts=[];
   const esJefe=user.rol!=='empleado';
   let lista=db.extras.filter(x=>esJefe||x.empId===user.id);
   if(exEstado!=='todas') lista=lista.filter(x=>x.estado===exEstado);
   lista.sort((a,b)=>b.fecha.localeCompare(a.fecha));
-  const badge={solicitada:'b-info',pendiente:'b-warn',aprobada:'b-ok',rechazada:'b-bad'};
+  const badge={solicitada:'b-info',pendiente:'b-warn',aprobada:'b-ok',rechazada:'b-bad',liquidada:'b-mut'};
+  // ---- Acumulador ----
+  const ac=acumulado(), acIds=Object.keys(ac).sort((a,b)=>ac[b].tot-ac[a].tot), totAc=acIds.reduce((s,k)=>s+ac[k].tot,0);
+  const totEq=acIds.reduce((s,k)=>s+equivalentes(ac[k].d,ac[k].n,ac[k].dom),0);
+  // ---- Indicadores (incluyen lo ya liquidado) ----
+  const pagables=db.extras.filter(x=>x.estado==='aprobada'||x.estado==='liquidada');
+  const mes=hoy().slice(0,7), q1=hoy().slice(8)<='15';
+  const iniQ=mes+(q1?'-01':'-16');
+  const sum=arr=>arr.reduce((s,x)=>s+minExtra(x),0);
+  const extMes=sum(pagables.filter(x=>x.fecha.startsWith(mes)));
+  const extQ=sum(pagables.filter(x=>x.fecha>=iniQ&&x.fecha<=hoy()));
+  const pendMin=sum(db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada'));
+  const liqs=cfg().liquidaciones||[];
+  const k=(v,l,col)=>`<div class="card kpi"><div class="v" style="color:${col||'inherit'}">${v}</div><div class="l">${l}</div></div>`;
   C().innerHTML=`<h2>Horas extra</h2>
-  <div class="row card"><div class="tabs" style="flex:3">${['solicitada','pendiente','aprobada','rechazada','todas'].map(s=>`<button class="${exEstado===s?'':'sec'} sm" onclick="exEstado='${s}';vExtras()">${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div>
+  <div class="grid">
+    ${k(fmtH(totAc),'Acumulado por liquidar (aprobadas)','var(--brand)')}
+    ${k(fmtH(pendMin),'Pendientes de aprobación','var(--warn)')}
+    ${k(fmtH(extQ),`Extras de esta quincena (${q1?'1–15':'16–fin'})`)}
+    ${k(fmtH(extMes),'Extras del mes')}
+    ${k(liqs.length?liqs[0].fecha:'—','Última liquidación')}
+  </div>
+
+  <div class="card mt">
+    <div class="row" style="align-items:center"><h3 style="margin:0;flex:3">Acumulador · horas por pagar</h3>
+      <div style="flex:0"><button class="ok" onclick="confirmarLiquidacion()" ${totAc?'':'disabled style="opacity:.4"'}>💰 Liquidar todas las horas</button></div></div>
+    <p class="muted" style="margin:6px 0 10px">Suma las horas extra <b>aprobadas</b> desde la última liquidación${liqs.length?' ('+liqs[0].fecha+')':''}. Al liquidar, el acumulador vuelve a cero.</p>
+    <div class="tablewrap" style="max-height:340px"><table><tr><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Registros</th><th>Diurna</th><th>Nocturna</th><th>Dominical</th><th>Total</th><th>Horas equivalentes*</th></tr>
+    ${acIds.map(id=>{const a=ac[id];return `<tr><td>${esc(empById(id)?.nombre||'—')}</td><td>${a.desde}</td><td>${a.hasta}</td><td>${a.regs}</td><td>${fmtH(a.d)}</td><td>${fmtH(a.n)}</td><td>${fmtH(a.dom)}</td><td><b>${fmtH(a.tot)}</b></td><td>${equivalentes(a.d,a.n,a.dom)}</td></tr>`;}).join('')||'<tr><td colspan="9" class="muted">El acumulador está en cero.</td></tr>'}
+    ${acIds.length?`<tr><th>TOTAL</th><th></th><th></th><th></th><th>${fmtH(acIds.reduce((s,k)=>s+ac[k].d,0))}</th><th>${fmtH(acIds.reduce((s,k)=>s+ac[k].n,0))}</th><th>${fmtH(acIds.reduce((s,k)=>s+ac[k].dom,0))}</th><th>${fmtH(totAc)}</th><th>${Math.round(totEq*100)/100}</th></tr>`:''}
+    </table></div>
+    <p class="muted" style="font-size:12px">* Horas equivalentes = horas × (1 + recargo): diurna ${cfg().recargos.extraDiurna}%, nocturna ${cfg().recargos.extraNocturna}%, dominical/festivo ${cfg().recargos.dominical}%. Multiplícalas por el valor de la hora ordinaria de cada empleado.</p>
+  </div>
+
+  <div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+    <div class="card"><h3>Indicador · horas extra por mes</h3><canvas id="chx1" height="200"></canvas></div>
+    <div class="card"><h3>Historial de liquidaciones</h3>
+      <div class="tablewrap" style="max-height:240px"><table><tr><th>Fecha</th><th>Horas del</th><th>al</th><th>Empleados</th><th>Total</th><th>Liquidó</th><th></th></tr>
+      ${liqs.map(L=>`<tr><td>${L.fecha}</td><td>${L.desde}</td><td>${L.hasta}</td><td>${L.emps.length}</td><td>${fmtH(L.total)}</td><td>${esc(L.por)}</td><td><button class="sm sec" onclick="descargarLiquidacion('${L.id}')">⬇ Excel</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted">Aún no hay liquidaciones.</td></tr>'}
+      </table></div></div>
+  </div>
+
+  <h3 class="mt">Registro de horas extra</h3>
+  <div class="row card"><div class="tabs" style="flex:3">${['solicitada','pendiente','aprobada','liquidada','rechazada','todas'].map(s=>`<button class="${exEstado===s?'':'sec'} sm" onclick="exEstado='${s}';vExtras()">${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div>
   <div style="flex:0"><button onclick="formSolicitud()">+ Solicitar</button></div></div>
   <div class="tablewrap mt"><table><tr><th>Fecha</th><th>Empleado</th><th>Diurna</th><th>Nocturna</th><th>Dominical</th><th>Motivo</th><th>Estado</th><th></th></tr>
   ${lista.map(x=>`<tr><td>${x.fecha}</td><td>${esc(empById(x.empId)?.nombre||'—')}</td><td>${fmtH(x.diurna)}</td><td>${fmtH(x.nocturna)}</td><td>${fmtH(x.dominical)}</td><td>${esc(x.motivo)}</td>
   <td><span class="badge ${badge[x.estado]}">${x.estado}</span>${x.aprobadoPor?`<div class="muted" style="font-size:11px">${esc(x.aprobadoPor)}</div>`:''}</td>
   <td class="right">${esJefe&&(x.estado==='pendiente'||x.estado==='solicitada')?`<button class="sm ok" onclick="decidirExtra('${x.id}','aprobada')">Aprobar</button> <button class="sm bad" onclick="decidirExtra('${x.id}','rechazada')">Rechazar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">No hay registros.</td></tr>'}
   </table></div>
-  <p class="muted"><b>Solicitada:</b> pedida antes de trabajarla · <b>Pendiente:</b> calculada al marcar salida · Los recargos vigentes se ajustan en Configuración.</p>`;
+  <p class="muted"><b>Solicitada:</b> pedida antes de trabajarla · <b>Pendiente:</b> calculada al marcar salida · <b>Aprobada:</b> suma al acumulador · <b>Liquidada:</b> ya pagada · Los recargos se ajustan en Configuración.</p>`;
+  if(typeof Chart==='undefined') return;
+  // Últimos 6 meses: horas aprobadas/liquidadas vs pendientes
+  const meses=[...Array(6)].map((_,i)=>{ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-5+i); return ymd(d).slice(0,7); });
+  const porMes=(arr)=>meses.map(m=>horas(sum(arr.filter(x=>x.fecha.startsWith(m)))));
+  Chart.defaults.color=getComputedStyle(document.body).getPropertyValue('--text');
+  charts.push(new Chart(chx1,{type:'bar',data:{labels:meses,datasets:[
+    {label:'Aprobadas / liquidadas (h)',data:porMes(pagables),backgroundColor:'#0b3a8c'},
+    {label:'Pendientes (h)',data:porMes(db.extras.filter(x=>x.estado==='pendiente'||x.estado==='solicitada')),backgroundColor:'#d97706'}]},
+    options:{scales:{x:{stacked:true},y:{stacked:true,beginAtZero:true}}}}));
 }
 function formSolicitud(){
   const esJefe=user.rol!=='empleado';
@@ -830,7 +928,7 @@ function construirReporte(desde,hasta,empSel){
     const rows=emps.map(e=>{
       let d=0,w=0,an=0,am=0,r=0,rm=0,sa=0,sam=0,aus=0,ed=0,en=0,dom=0;
       dias.forEach(f=>{ const c=computeDay(e,f); if(c.worked!=null){d++;w+=c.worked;} if(c.anticipado>0){an++;am+=c.anticipado;} if(c.esRetraso){r++;rm+=c.retraso;} if(c.salidaAnticipada>cfg().toleranciaMin){sa++;sam+=c.salidaAnticipada;} if(!c.entrada&&c.sched&&f<hoy())aus++; ed+=c.extraD; en+=c.extraN; dom+=c.dominical; });
-      const apr=db.extras.filter(x=>x.empId===e.id&&x.estado==='aprobada'&&x.fecha>=desde&&x.fecha<=hasta).reduce((s,x)=>s+x.diurna+x.nocturna+x.dominical,0);
+      const apr=db.extras.filter(x=>x.empId===e.id&&(x.estado==='aprobada'||x.estado==='liquidada')&&x.fecha>=desde&&x.fecha<=hasta).reduce((s,x)=>s+x.diurna+x.nocturna+x.dominical,0);
       return [e.documento,e.nombre,e.cargo,e.turno,d,horas(w),an,am,r,rm,sa,sam,aus,horas(ed),horas(en),horas(dom),horas(apr)];
     });
     return {titulo:`Resumen de asistencia ${desde} a ${hasta}`,headers,rows};
