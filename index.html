@@ -85,7 +85,7 @@ h2{margin:0 0 14px;font-size:20px} h3{margin:0 0 10px;font-size:15px}
 const API_URL = 'https://script.google.com/macros/s/AKfycbxloDw99-U4MCDjUv80RNzRO-f7PMsedg9gY4RzfiQZ-yk5M8-K15WXP47LPGUyzxvsaw/exec';
 const DIAS_CARGA = 180;   // días de marcaciones que se descargan al abrir la app
 
-const VERSION = '2026-12-16 b';
+const VERSION = '2026-12-16 c';
 const DB_KEY = 'controltiempos_v1';
 const CARGOS_BASE = ['Técnico','Técnico Líder','Asesor de Servicio','Coordinador/a','Jefe de Taller',
   'Auxiliar Administrativo','Alistador','Lavador','Mensajero Lavador','Cajero/a'];
@@ -545,6 +545,25 @@ function estadoEnFecha(emp,f){
   if(!c.salida) return 'Sin salida';
   return (c.extraD+c.extraN+c.dominical)>0?'Con horas extra':'Jornada completa';
 }
+// ---- Detalle de las gráficas al pasar el cursor ----
+const nombreCorto = e => { const n=String(e.nombre||'').trim(); return n.length>30?n.slice(0,29)+'…':n; };
+function detalleEstado(st,c){
+  const ult=c.ms.length?c.ms[c.ms.length-1].hora:'';
+  switch(st){
+    case 'Presente': return ` · ingresó ${c.entrada}${c.esRetraso?` (${c.retraso} min tarde)`:''}`;
+    case 'Almuerzo': return ` · en almuerzo desde ${ult}`;
+    case 'Descanso': return ` · en descanso desde ${ult}`;
+    case 'Horas extra': return ` · ingresó ${c.entrada}, turno hasta ${c.sched?c.sched.fin:'—'}`;
+    case 'Salió': return ` · salió ${c.salida}`;
+    case 'Jornada completa': return ` · ${c.entrada}–${c.salida} (${fmtH(c.worked)})`;
+    case 'Con horas extra': return ` · +${fmtH(c.extraD+c.extraN+c.dominical)} extra`;
+    case 'Sin salida': return ` · ingresó ${c.entrada}, no marcó salida`;
+    case 'Ausente': return c.sched?` · turno ${c.sched.ini}`:'';
+    default: return '';
+  }
+}
+// Lista de líneas para el tooltip (máximo 15 para que quepa en pantalla)
+function listaTip(arr){ if(!arr.length) return ''; const max=15; const l=arr.slice(0,max).map(x=>'• '+x); if(arr.length>max) l.push(`… y ${arr.length-max} más`); return l; }
 function cambiarDia(n){ dashFecha=n==='hoy'?hoy():addDays(dashFecha||hoy(),n); if(dashFecha>hoy()) dashFecha=hoy(); renderApp(); }
 function vDashboard(){
   const f=dashFecha||hoy(), esHoy=f===hoy();
@@ -552,7 +571,9 @@ function vDashboard(){
   const cnt=esHoy?{'Presente':0,'Ausente':0,'Almuerzo':0,'Descanso':0,'Horas extra':0,'Salió':0}
                  :{'Jornada completa':0,'Con horas extra':0,'Sin salida':0,'Ausente':0,'Sin turno':0};
   let retr=0, antes=0, trab=0, asist=0, extra=0, salAnt=0;
+  const grupos={};   // estado -> [{nombre, detalle}] para el detalle al pasar el cursor
   act.forEach(e=>{ const st=estadoEnFecha(e,f); cnt[st]=(cnt[st]||0)+1; const c=computeDay(e,f);
+    (grupos[st]=grupos[st]||[]).push(nombreCorto(e)+detalleEstado(st,c));
     if(c.entrada) asist++; if(c.esRetraso) retr++; if(c.anticipado>0) antes++; if(c.salidaAnticipada>cfg().toleranciaMin) salAnt++;
     extra+=c.extraD+c.extraN+c.dominical;
     if(c.entrada){ const fin=c.salida?toMin(c.salida):(esHoy?toMin(hhmm(new Date())):toMin(c.entrada)); trab+=Math.max(0,fin-toMin(c.entrada)-c.alm); } });
@@ -589,13 +610,32 @@ function vDashboard(){
   </table></div></div>`;
   if(typeof Chart==='undefined') return;
   const dias=[...Array(7)].map((_,i)=>addDays(f,i-6));
-  const hrs=dias.map(d=>horas(act.reduce((s,e)=>s+(computeDay(e,d).worked||0),0)));
-  const rts=dias.map(d=>act.filter(e=>computeDay(e,d).esRetraso).length);
+  // Datos por día para las gráficas y su detalle al pasar el cursor
+  const porDia=dias.map(d=>{ let w=0,asist=0,ext=0,cerr=0; const tarde=[];
+    act.forEach(e=>{ const c=computeDay(e,d); w+=c.worked||0; if(c.entrada) asist++; if(c.worked!=null) cerr++; ext+=c.extraD+c.extraN+c.dominical;
+      if(c.esRetraso) tarde.push({n:nombreCorto(e),m:c.retraso}); });
+    tarde.sort((a,b)=>b.m-a.m); return {d,w,asist,ext,tarde,cerr}; });
+  const hrs=porDia.map(x=>horas(x.w)), rts=porDia.map(x=>x.tarde.length);
   Chart.defaults.color=getComputedStyle(document.body).getPropertyValue('--text');
   const colores={'Presente':'#1f9d55','Jornada completa':'#1f9d55','Ausente':'#9ca3af','Almuerzo':'#d97706','Sin salida':'#d97706','Descanso':'#0e7490','Horas extra':'#d32f2f','Con horas extra':'#d32f2f','Salió':'#6b7280','Sin turno':'#cbd5e1'};
-  charts.push(new Chart(ch1,{type:'pie',data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:Object.keys(cnt).map(x=>colores[x])}]}}));
-  charts.push(new Chart(ch2,{type:'bar',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Horas',data:hrs,backgroundColor:dias.map(d=>d===f?'#0b3a8c':'#7aa2e3')}]},options:{plugins:{legend:{display:false}}}}));
-  charts.push(new Chart(ch3,{type:'line',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Llegadas tarde',data:rts,borderColor:'#d32f2f',tension:.3}]},options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
+  const tip={backgroundColor:'rgba(17,24,39,.95)',padding:10,bodyFont:{size:12},titleFont:{size:13,weight:'bold'},boxPadding:4};
+  const totalPers=Object.values(cnt).reduce((a,b)=>a+b,0)||1;
+  const diaLargo=i=>DIAS[dow(dias[i])]+' '+dias[i];
+  charts.push(new Chart(ch1,{type:'pie',data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:Object.keys(cnt).map(x=>colores[x])}]},
+    options:{plugins:{tooltip:{...tip,callbacks:{
+      title:it=>it[0].label,
+      label:ctx=>` ${ctx.raw} persona${ctx.raw===1?'':'s'} · ${Math.round(ctx.raw/totalPers*100)}% del personal`,
+      afterLabel:ctx=>listaTip(grupos[ctx.label]||[])}}}}}));
+  charts.push(new Chart(ch2,{type:'bar',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Horas',data:hrs,backgroundColor:dias.map(d=>d===f?'#0b3a8c':'#7aa2e3')}]},
+    options:{plugins:{legend:{display:false},tooltip:{...tip,callbacks:{
+      title:it=>diaLargo(it[0].dataIndex)+(nombreFestivo(dias[it[0].dataIndex])?' · Festivo':''),
+      label:ctx=>{ const x=porDia[ctx.dataIndex]; return [` Horas trabajadas: ${fmtH(x.w)}`,` Personas que asistieron: ${x.asist}`,
+        ` Promedio por persona: ${x.cerr?fmtH(x.w/x.cerr):'—'}`,` Horas extra: ${fmtH(x.ext)}`]; }}}}}}));
+  charts.push(new Chart(ch3,{type:'line',data:{labels:dias.map(d=>d.slice(5)),datasets:[{label:'Llegadas tarde',data:rts,borderColor:'#d32f2f',backgroundColor:'#d32f2f',pointRadius:4,pointHoverRadius:7,tension:.3}]},
+    options:{interaction:{mode:'index',intersect:false},plugins:{legend:{display:false},tooltip:{...tip,callbacks:{
+      title:it=>diaLargo(it[0].dataIndex),
+      label:ctx=>` ${ctx.raw} llegada${ctx.raw===1?'':'s'} tarde`,
+      afterLabel:ctx=>listaTip(porDia[ctx.dataIndex].tarde.map(t=>`${t.n} · ${t.m} min tarde`))}}},scales:{y:{beginAtZero:true,ticks:{precision:0}}}}}));
 }
 
 /* ---------- Marcar ---------- */
