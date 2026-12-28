@@ -122,7 +122,8 @@ function defaultDB(){
     empleados: API_URL ? [] : [{id:uid(),documento:'admin',nombre:'Administrador',cargo:'Coordinador/a',turno:'A',rol:'admin',password:'admin123',activo:true}],
     marcaciones:[], extras:[], auditoria:[],
     config:{
-      turnos:{A:{nombre:'Turno A',ini:'07:00',fin:'14:45'}, B:{nombre:'Turno B',ini:'10:15',fin:'18:00'}, C:{nombre:'Turno C',ini:'08:15',fin:'16:00'}},
+      turnos:{A:{nombre:'Turno A',ini:'07:00',fin:'14:45'}, B:{nombre:'Turno B',ini:'10:15',fin:'18:00'}, C:{nombre:'Turno C',ini:'08:15',fin:'16:00'},
+              D:{nombre:'Turno D',ini:'09:15',fin:'17:00'}, E:{nombre:'Turno E',ini:'08:30',fin:'16:15'}},
       sabado:{ini:'07:30',fin:'14:00'},
       almuerzoMin:45, descansoMin:10, descansoSabMin:30,
       toleranciaMin:5, minExtra:15, anticipadaExtra:false,
@@ -133,8 +134,11 @@ function defaultDB(){
     }
   };
 }
+// Une la configuración guardada con la de fábrica. Los turnos se combinan uno a uno para que
+// los turnos nuevos aparezcan aunque la configuración guardada sea anterior a ellos.
+function mezclarConfig(c){ const b=defaultDB().config; c=c||{}; return {...b, ...c, turnos:{...b.turnos, ...(c.turnos||{})}}; }
 function load(){
-  try{ const d=JSON.parse(localStorage.getItem(DB_KEY)); if(d&&d.empleados) { d.config={...defaultDB().config,...d.config}; return d; } }catch(e){}
+  try{ const d=JSON.parse(localStorage.getItem(DB_KEY)); if(d&&d.empleados) { d.config=mezclarConfig(d.config); return d; } }catch(e){}
   return defaultDB();
 }
 let db = load();
@@ -209,7 +213,7 @@ async function cargar(){
     db.marcaciones = d.marcaciones.map(m=>({...m, editado:m.editado==='true', geo:json(m.geo)}));
     db.extras      = d.extras.map(x=>({...x, auto:x.auto==='true', diurna:+x.diurna||0, nocturna:+x.nocturna||0, dominical:+x.dominical||0}));
     db.auditoria   = d.auditoria;
-    db.config      = {...defaultDB().config, ...(d.config||{})};
+    db.config      = mezclarConfig(d.config);
     cola.forEach(aplicarLocal);
     if(user && empById(user.id)) Object.assign(user, empById(user.id));
     save(); if(!cola.length) syncEstado='ok'; pintarSync();
@@ -1107,10 +1111,10 @@ function restaurar(file){
       ['empleados','marcaciones','extras'].forEach(col=>{ const regs=d[col]||[];
         regs.forEach(rg=>{ const x=db[col].find(o=>o.id===rg.id); if(x) Object.assign(x,rg); else db[col].push(rg); });
         for(let i=0;i<regs.length;i+=200) put(col,regs.slice(i,i+200)); });
-      if(d.config){ db.config={...defaultDB().config,...d.config}; putConfig(); }
+      if(d.config){ db.config=mezclarConfig(d.config); putConfig(); }
     } else {
       if(!confirm('Esto reemplaza TODOS los datos actuales por los del respaldo. ¿Continuar?')) return;
-      db=d; db.config={...defaultDB().config,...d.config}; save();
+      db=d; db.config=mezclarConfig(d.config); save();
     }
     audit('Respaldo restaurado',file.name); toast('Respaldo restaurado'); renderApp();
   }catch(x){ toast('Archivo de respaldo no válido'); } };
